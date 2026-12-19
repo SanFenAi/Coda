@@ -325,12 +325,30 @@ final class SearchSession: ObservableObject {
     }
 }
 
+/// Sidebar searches and pushed queries retain the combined browsing page.
 struct SearchView: View {
+    @State private var text: String
+    @Binding private var focusRequested: Bool
+
+    init(query: String, focusRequested: Binding<Bool> = .constant(false)) {
+        _text = State(initialValue: query)
+        _focusRequested = focusRequested
+    }
+
+    var body: some View {
+        SearchPageContent(text: $text, placement: .combined, focusRequested: $focusRequested)
+    }
+}
+
+/// The phone tab and in-page fields share one query, one search session and the same results.
+struct SearchPageContent: View {
+    enum Placement { case combined, phoneInline, phoneBar }
+    private let placement: Placement
     private var phoneLayout = PhonePageLayout()
     @StateObject private var session: SearchSession
     @ObservedObject private var mode = AggregateMode.shared
     @EnvironmentObject private var account: AccountStore
-    @State private var searchText: String = ""
+    @Binding private var searchText: String
     @State private var searchKeywords: [String] = []
     @FocusState private var searchFocused: Bool
     @Binding private var focusRequested: Bool
@@ -338,10 +356,16 @@ struct SearchView: View {
     @Environment(\.iPadChrome) private var iPadChrome
     #endif
 
-    init(query: String, focusRequested: Binding<Bool> = .constant(false)) {
+    init(text: Binding<String>, placement: Placement, focusRequested: Binding<Bool> = .constant(false)) {
+        self.placement = placement
         _focusRequested = focusRequested
-        _session = StateObject(wrappedValue: SearchSession(query: query))
-        _searchText = State(initialValue: query)
+        _searchText = text
+        _session = StateObject(wrappedValue: SearchSession(query: text.wrappedValue))
+    }
+
+    private var pageTitle: String {
+        guard placement == .combined else { return String(localized: "搜索") }
+        return searchText.isEmpty ? String(localized: "探索") : String(localized: "搜索：\(searchText)")
     }
 
     var body: some View {
@@ -357,9 +381,7 @@ struct SearchView: View {
         .onChange(of: searchText) { newValue in
             session.setQuery(newValue)
         }
-        .appTabRootNavigationTitle(searchText.isEmpty
-                                ? String(localized: "探索")
-                                : String(localized: "搜索：\(searchText)"))
+        .appTabRootNavigationTitle(pageTitle)
         .onChange(of: mode.searchProviders) { session.platformsChanged(to: $0) }
         .task(id: "\(MusicProviderContext.shared.current.rawValue):keywords:\(searchText)") {
             searchKeywords = []
@@ -378,7 +400,6 @@ struct SearchView: View {
     @ViewBuilder
     private var searchPage: some View {
         if phoneLayout.isEnabled {
-            // The field scrolls with the page instead of living in the tab bar.
             searchContent
         } else {
             #if os(iOS)
@@ -416,6 +437,7 @@ struct SearchView: View {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
                         .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.pressable)
                 .accessibilityLabel("清除搜索")
@@ -426,7 +448,7 @@ struct SearchView: View {
         .frame(minHeight: 48)
         .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("iPadSearchBar")
+        .accessibilityIdentifier(placement == .phoneInline ? "phoneSearchBar" : "iPadSearchBar")
         .task(id: focusRequested) {
             guard focusRequested else { return }
             // Only a sidebar click requests focus. Consume it once the field is
@@ -452,8 +474,8 @@ struct SearchView: View {
         ScenePreservingScrollView {
             VStack(alignment: .leading, spacing: Theme.Spacing.section) {
                 #if os(iOS)
-                AppTabRootTitleHeader(pageGapBelow: Theme.Spacing.section + 8)
-                if UIDevice.current.userInterfaceIdiom == .pad || phoneLayout.isEnabled {
+                AppTabRootTitleHeader(pageGapBelow: Theme.Spacing.section + (placement == .phoneBar ? 0 : 8))
+                if placement != .phoneBar && (UIDevice.current.userInterfaceIdiom == .pad || phoneLayout.isEnabled) {
                     inlineSearchField
                         .padding(.horizontal, phoneLayout.contentInset)
                         .pageHeaderTopPadding(8)
@@ -474,7 +496,7 @@ struct SearchView: View {
                         .accessibilityLabel(searchText.isEmpty ? "热搜" : "搜索建议")
                         .accessibilityHidden(searchKeywords.isEmpty)
                 }
-                if !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
+                if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     let aggregating = !mode.searchProviders.isEmpty
                     let model = session.model(aggregating: aggregating)
                     if aggregating { scopePicker } else { SearchTabPicker(model: model) }
@@ -485,8 +507,7 @@ struct SearchView: View {
                         .id(aggregating ? session.scope.title : "")
                         .contentCrossfade(on: session.scope)
                 } else {
-                    // 探索 has no separate 精选 page in any layout: browse here.
-                    ExploreShelves()
+                    ExploreShelves(placement == .combined ? .all : .charts)
                 }
                 PlayerClearanceSpacer()
             }

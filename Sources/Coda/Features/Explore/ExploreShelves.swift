@@ -1,24 +1,61 @@
 import SwiftUI
 
-/// The explore page's browse content: every enabled platform's charts, then one
-/// two-row cover shelf per playlist category with all platforms' playlists.
+#if os(iOS)
+/// A separate root lets playlist browsing keep its own navigation and scroll state.
+struct PhoneExploreView: View {
+    var body: some View {
+        ScenePreservingScrollView {
+            VStack(alignment: .leading, spacing: Theme.Spacing.section) {
+                AppTabRootTitleHeader(pageGapBelow: Theme.Spacing.section)
+                ExploreShelves(.playlists)
+                PlayerClearanceSpacer()
+            }
+            .appTabRootTitleLift()
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .appTabRootNavigationTitle(String(localized: "探索"))
+    }
+}
+#endif
+
+/// Share the existing providers, cached charts and playlist loaders across layouts.
 struct ExploreShelves: View {
+    enum Sections { case all, playlists, charts }
+    private let sections: Sections
+    init(_ sections: Sections = .all) { self.sections = sections }
+
     @EnvironmentObject private var account: AccountStore
     @ObservedObject private var aggregate = AggregateMode.shared
     @ObservedObject private var catalog = ExploreCatalog.shared
 
     var body: some View {
         PageSectionStack(spacing: HomeLayout.sectionSpacing) {
-            if aggregate.browsingProviders.contains(where: { $0.supports(.toplists) }) {
-                ExploreToplists(providers: aggregate.browsingProviders)
-                    .pageSection(kind: "explore-toplists", estimatedHeight: 620)
+            if sections != .playlists {
+                if aggregate.browsingProviders.contains(where: { $0.supports(.toplists) }) {
+                    ExploreToplists(providers: aggregate.browsingProviders)
+                        .pageSection(kind: "explore-toplists", estimatedHeight: 620)
+                } else if sections == .charts {
+                    EmptyStateView(icon: "chart.bar.xaxis", title: "暂无可用排行榜")
+                        .frame(maxWidth: .infinity, minHeight: 160)
+                        .accessibilityIdentifier("phoneChartsUnavailable")
+                }
             }
-            ForEach(catalog.categories) { category in
-                ExploreCategoryShelf(category: category)
-                    .pageSection(kind: "explore-category", estimatedHeight: 480)
+            if sections != .charts {
+                let categories = catalog.categories
+                if sections == .playlists && categories.isEmpty {
+                    EmptyStateView(icon: "music.note.list", title: "暂无歌单")
+                        .frame(maxWidth: .infinity, minHeight: 160)
+                }
+                ForEach(categories) { category in
+                    ExploreCategoryShelf(category: category)
+                        .pageSection(kind: "explore-category", estimatedHeight: 480)
+                }
             }
         }
-        .task(id: ExploreCatalog.providers) { await catalog.load() }
+        .task(id: ExploreCatalog.providers) {
+            guard sections != .charts else { return }
+            await catalog.load()
+        }
     }
 }
 

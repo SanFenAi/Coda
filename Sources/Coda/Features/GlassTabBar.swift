@@ -2,16 +2,18 @@ import QuartzCore
 import SwiftUI
 
 enum IOSTab: Hashable {
-    case home, search, library
+    case home, explore, library, search
 }
 
 extension IOSTab {
-    /// Bottom navigation order shared by iPhone and compact windows.
+    /// The three main destinations. Only phones add a separate trailing search tab.
     static let barItems: [GlassTabBar.Item] = [
         .init(tab: .home, title: "推荐", icon: "house"),
-        .init(tab: .search, title: "探索", icon: "safari"),
+        .init(tab: .explore, title: "探索", icon: "safari"),
         .init(tab: .library, title: "音乐库", icon: NavigationSymbol.library),
     ]
+
+    static let phoneOrder: [IOSTab] = barItems.map(\.tab) + [.search]
 }
 
 private struct CompactWindowLayoutKey: EnvironmentKey {
@@ -63,8 +65,7 @@ enum WindowLayout {
 }
 
 
-/// The navigation capsule stays fully expanded; every tab, search included,
-/// is a regular item in it.
+/// A separate phone search button can own selection outside this capsule.
 struct GlassTabBar: View {
     struct Item: Identifiable {
         let tab: IOSTab
@@ -93,8 +94,8 @@ struct GlassTabBar: View {
         GeometryReader { geo in
             let count = max(items.count, 1)
             let cellW = max(geo.size.width, 1) / CGFloat(count)
-            let selectedIndex = items.firstIndex { $0.tab == selection } ?? 0
-            let restX = cellW * (CGFloat(selectedIndex) + 0.5)
+            let selectedIndex = items.firstIndex { $0.tab == selection }
+            let restX = cellW * (CGFloat(selectedIndex ?? 0) + 0.5)
             let pillX = isDragging
                 ? min(max(dragX ?? restX, cellW / 2), geo.size.width - cellW / 2)
                 : restX
@@ -103,6 +104,7 @@ struct GlassTabBar: View {
                 selectionPill
                     .frame(width: cellW - 8, height: contentHeight)
                     .position(x: pillX, y: geo.size.height / 2)
+                    .opacity(selectedIndex == nil ? 0 : 1)
 
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                     Button {
@@ -376,13 +378,15 @@ enum LandscapeShortcut: Hashable {
     case tab(IOSTab)
     case library(Destination)
 
-    static let leading: [LandscapeShortcut] = [.tab(.home), .tab(.search), .tab(.library)]
+    static let windowLeading: [LandscapeShortcut] = IOSTab.barItems.map { .tab($0.tab) }
+    static let leading: [LandscapeShortcut] = IOSTab.phoneOrder.map { .tab($0) }
     static let trailing: [LandscapeShortcut] = [.library(.cloud), .library(.recents), .library(.downloaded), .library(.collections)]
 
     var icon: String {
         switch self {
         case .tab(.home): return "house"
-        case .tab(.search): return "safari"
+        case .tab(.explore): return "safari"
+        case .tab(.search): return "magnifyingglass"
         case .tab(.library): return NavigationSymbol.library
         case .library(.cloud): return "icloud"
         case .library(.recents): return "clock"
@@ -394,7 +398,8 @@ enum LandscapeShortcut: Hashable {
     var title: String {
         switch self {
         case .tab(.home): return String(localized: "推荐")
-        case .tab(.search): return String(localized: "探索")
+        case .tab(.explore): return String(localized: "探索")
+        case .tab(.search): return String(localized: "搜索")
         case .tab(.library): return String(localized: "音乐库")
         case .library(.cloud): return String(localized: "云盘")
         case .library(.recents): return String(localized: "最近")
@@ -427,12 +432,13 @@ struct LandscapeChromeBar: View {
     private static let spacing: CGFloat = 10
     /// The share of the bar's width the two capsules take; the mini player has the rest.
     private static let shortcutShare: CGFloat = 0.58
-    private static let shortcutCount = LandscapeShortcut.leading.count + LandscapeShortcut.trailing.count
+    private static func leadingItems(adaptivePlayer: Bool) -> [LandscapeShortcut] {
+        adaptivePlayer ? LandscapeShortcut.windowLeading : LandscapeShortcut.leading
+    }
 
-    /// One shortcut's width, grown with the screen: about 48pt on an iPhone SE,
-    /// 60pt on a 6.3" Pro and 67pt on a Pro Max. Adaptive wide mode keeps side
-    /// capsules slightly slimmer so the center Apple Music player pill has room.
+    /// Keep the center player clear as the number of phone shortcuts changes.
     static func cellWidth(forBarWidth width: CGFloat, adaptivePlayer: Bool = false) -> CGFloat {
+        let shortcutCount = leadingItems(adaptivePlayer: adaptivePlayer).count + LandscapeShortcut.trailing.count
         let available = width - spacing * 2
         let insets = LandscapeShortcutGroup.innerInset * 4
         let share: CGFloat = adaptivePlayer ? 0.46 : shortcutShare
@@ -475,12 +481,13 @@ struct LandscapeChromeBar: View {
         GeometryReader { proxy in
             let effectiveWidth = maxWidth.map { min(proxy.size.width, $0) } ?? proxy.size.width
             let cell = Self.cellWidth(forBarWidth: effectiveWidth, adaptivePlayer: usesAdaptivePlayer)
+            let leading = Self.leadingItems(adaptivePlayer: usesAdaptivePlayer)
             ZStack {
                 // Layer 1: Liquid Glass surfaces & touch targets. Each capsule keeps its own glass:
                 // a shared container would take it from the player, the Now Playing zoom source.
                 HStack(spacing: Self.spacing) {
                     LandscapeShortcutCapsule(
-                        items: LandscapeShortcut.leading,
+                        items: leading,
                         selection: shown,
                         cellWidth: cell,
                         engine: leadingEngine,
@@ -509,7 +516,7 @@ struct LandscapeChromeBar: View {
                 // layers beneath its backdrop pass.
                 HStack(spacing: Self.spacing) {
                     LandscapeShortcutMetalOverlay(
-                        items: LandscapeShortcut.leading,
+                        items: leading,
                         cellWidth: cell,
                         engine: leadingEngine,
                         glassScheme: leadingGlassScheme

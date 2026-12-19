@@ -842,7 +842,9 @@ public struct IOSMainWindow: View {
 
     @State private var showLogin = false
     @State private var homePath: [Destination] = []
+    @State private var explorePath: [Destination] = []
     @State private var searchPath: [Destination] = []
+    @State private var phoneSearchText = ""
     @State private var libraryPath: [Destination] = []
     @State private var iPadPath: [Destination] = []
 
@@ -870,7 +872,8 @@ public struct IOSMainWindow: View {
             .environmentObject(player)
             .environmentObject(account)
         .onChange(of: account.sessionRevision) { _ in
-            homePath = []; searchPath = []; libraryPath = []; iPadPath = []
+            homePath = []; explorePath = []; searchPath = []; libraryPath = []; iPadPath = []
+            phoneSearchText = ""
         }
             .environmentObject(settings)
             .environmentObject(toasts)
@@ -1111,10 +1114,8 @@ public struct IOSMainWindow: View {
             Tab("推荐", systemImage: "house", value: .home) {
                 tabStack(.home) { HomeView() }
             }
-            // A regular tab: the search field lives in the page, not the bar,
-            // and the 精选 playlist shelves sit under it.
-            Tab("探索", systemImage: "safari", value: .search) {
-                tabStack(.search) { SearchView(query: "").id(account.sessionRevision) }
+            Tab("探索", systemImage: "safari", value: .explore) {
+                tabStack(.explore) { PhoneExploreView().id(account.sessionRevision) }
             }
             Tab(value: .library) {
                 tabStack(.library) { LibraryView(showLogin: $showLogin) }
@@ -1125,6 +1126,18 @@ public struct IOSMainWindow: View {
                     Image(uiImage: LibraryStackIcon.tabBarImage)
                 }
             }
+            Tab(value: .search, role: .search) {
+                tabStack(.search) {
+                    // Landscape hides the system bar. Keep the same query and navigation stack.
+                    SearchPageContent(text: $phoneSearchText, placement: isPhoneLandscape ? .phoneInline : .phoneBar)
+                        .id(account.sessionRevision)
+                }
+            }
+        }
+        .searchable(text: $phoneSearchText, prompt: Text("搜索歌曲、歌手、专辑、歌单"))
+        .onChange(of: phoneSearchText) { _ in
+            // The bar remains usable while a chart or a result detail is pushed.
+            if nativeTab == .search, !searchPath.isEmpty { searchPath = [] }
         }
         // A tap on the bar goes through `tabSelection`, so it still pushes the pages;
         // changes made from code (the landscape bar, Cover Flow) are mirrored back.
@@ -1144,20 +1157,48 @@ public struct IOSMainWindow: View {
                 let width = proxy.size.width + proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing
                 ZStack {
                     page(.home, width: width) { tabStack(.home) { HomeView() } }
-                    page(.search, width: width) { tabStack(.search) { SearchView(query: "").id(account.sessionRevision) } }
+                    page(.explore, width: width) { tabStack(.explore) { PhoneExploreView().id(account.sessionRevision) } }
                     page(.library, width: width) { tabStack(.library) { LibraryView(showLogin: $showLogin) } }
+                    page(.search, width: width) {
+                        tabStack(.search) {
+                            SearchPageContent(text: $phoneSearchText, placement: .phoneInline)
+                                .id(account.sessionRevision)
+                        }
+                    }
                 }
             }
             // Changes made under Cover Flow's own row push follow at once.
             .onChange(of: selectedTab) { pagerTab = $0 }
 
             if !isPhoneLandscape {
-                GlassTabBar(items: IOSTab.barItems, selection: tabSelection, onReselect: popToRoot)
-                    .frame(height: Theme.Layout.FloatingChrome.tabBarHeight)
-                    .padding(.horizontal, Theme.Layout.FloatingChrome.horizontalMargin)
-                    .padding(.bottom, Theme.Layout.FloatingChrome.bottomMargin)
+                HStack(spacing: 8) {
+                    GlassTabBar(items: IOSTab.barItems, selection: tabSelection, onReselect: popToRoot)
+                    legacySearchButton
+                }
+                .frame(height: Theme.Layout.FloatingChrome.tabBarHeight)
+                .padding(.horizontal, Theme.Layout.FloatingChrome.horizontalMargin)
+                .padding(.bottom, Theme.Layout.FloatingChrome.bottomMargin)
             }
         }
+    }
+
+    private var legacySearchButton: some View {
+        let side = Theme.Layout.FloatingChrome.tabBarHeight
+        return Button {
+            if selectedTab == .search { popToRoot(.search) }
+            else { tabSelection.wrappedValue = .search }
+        } label: {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 23, weight: .semibold))
+                .foregroundStyle(selectedTab == .search ? Theme.accent : Color.primary)
+                .frame(width: side, height: side)
+                .modifier(LegacyTabSurface())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("搜索")
+        .accessibilityIdentifier("phoneSearchButton")
+        .accessibilityAddTraits(selectedTab == .search ? .isSelected : [])
     }
 
     /// With the title bar hidden in landscape, pages below the root still need a way back.
@@ -1232,7 +1273,7 @@ public struct IOSMainWindow: View {
     }
 
     private static func order(of tab: IOSTab) -> Int {
-        IOSTab.barItems.firstIndex { $0.tab == tab } ?? 0
+        IOSTab.phoneOrder.firstIndex(of: tab) ?? 0
     }
 
     /// Landscape Cover Flow comes in from the side the next page does, and leaves towards
@@ -1308,6 +1349,7 @@ public struct IOSMainWindow: View {
     private func popToRoot(_ tab: IOSTab) {
         switch tab {
         case .home: homePath = []
+        case .explore: explorePath = []
         case .search: searchPath = []
         case .library: libraryPath = []
         }
@@ -1358,12 +1400,14 @@ public struct IOSMainWindow: View {
             // A tab passing behind the two in motion stays out of sight.
             .opacity(isShown || leavingTab == tab ? 1 : 0)
             .allowsHitTesting(selectedTab == tab)
+            .accessibilityHidden(selectedTab != tab)
             .zIndex(isShown ? 1 : 0)
     }
 
     private func binding(for tab: IOSTab) -> Binding<[Destination]> {
         switch tab {
         case .home: return $homePath
+        case .explore: return $explorePath
         case .search: return $searchPath
         case .library: return $libraryPath
         }

@@ -4,6 +4,10 @@
 "推荐" = "Home";
 "精选" = "Explore";
 "探索" = "Explore";
+"搜索" = "Search";
+"搜索歌曲、歌手、专辑、歌单" = "Songs, artists, albums and playlists";
+"暂无可用排行榜" = "No charts available";
+"清除搜索" = "Clear search";
 "漫游" = "Radio";
 "我的" = "Library";
 "音乐库" = "Library";

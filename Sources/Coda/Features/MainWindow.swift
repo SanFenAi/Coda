@@ -74,8 +74,8 @@ struct MainWindow: View {
 #endif
     @State private var destinationRouter = DestinationRouter()
     @State private var loginRouter = ActionRouter()
-    @State private var popRouters: [IOSTab: ActionRouter] = [.home: ActionRouter(), .search: ActionRouter(), .library: ActionRouter()]
-    @State private var tabVisibility: [IOSTab: TabVisibility] = [.home: TabVisibility(), .search: TabVisibility(), .library: TabVisibility()]
+    @State private var popRouters: [IOSTab: ActionRouter] = [.home: ActionRouter(), .explore: ActionRouter(), .library: ActionRouter()]
+    @State private var tabVisibility: [IOSTab: TabVisibility] = [.home: TabVisibility(), .explore: TabVisibility(), .library: TabVisibility()]
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if os(iOS)
@@ -139,7 +139,7 @@ struct MainWindow: View {
     private func binding(for tab: IOSTab) -> Binding<[Destination]> {
         switch tab {
         case .home: return $homePath
-        case .search: return $searchPath
+        case .explore, .search: return $searchPath
         case .library: return $libraryPath
         }
     }
@@ -505,7 +505,7 @@ struct MainWindow: View {
         ZStack {
             ZStack {
                 tabPage(.home, width: size.width) { HomeView() }
-                tabPage(.search, width: size.width) {
+                tabPage(.explore, width: size.width) {
                     SearchView(query: "", focusRequested: $searchFocusRequested).id(accountSession.sessionRevision)
                 }
                 tabPage(.library, width: size.width) { LibraryView(showLogin: $showLogin) }
@@ -608,7 +608,7 @@ struct MainWindow: View {
         let path = binding(for: tab)
         let scrollSection: SidebarItem = switch tab {
         case .home: .home
-        case .search: .search
+        case .explore, .search: .search
         case .library: .account
         }
         return NavigationStack(path: path) {
@@ -728,7 +728,7 @@ struct MainWindow: View {
         case .tab(let tab):
             if tab == .library || selectedTab == tab { popToRoot(tab) }
             selectedTab = tab
-            if tab == .search { searchFocusRequested = true }
+            if tab == .explore { searchFocusRequested = true }
         case .library(let destination):
             if destination == .cloud && !account.hasAuthCookie {
                 showLogin = true
@@ -777,7 +777,7 @@ struct MainWindow: View {
     private func popToRoot(_ tab: IOSTab) {
         switch tab {
         case .home: homePath = []
-        case .search: searchPath = []
+        case .explore, .search: searchPath = []
         case .library: libraryPath = []
         }
     }
@@ -835,7 +835,7 @@ struct MainWindow: View {
             case .home:
                 openShortcut(.tab(.home))
             case .search:
-                openShortcut(.tab(.search))
+                openShortcut(.tab(.explore))
             case .account:
                 openShortcut(.tab(.library))
             case .collections:
