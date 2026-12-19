@@ -845,6 +845,7 @@ public struct IOSMainWindow: View {
     @State private var explorePath: [Destination] = []
     @State private var searchPath: [Destination] = []
     @State private var phoneSearchText = ""
+    @State private var phoneSearchFocusRequested = false
     @State private var libraryPath: [Destination] = []
     @State private var iPadPath: [Destination] = []
 
@@ -1092,6 +1093,20 @@ public struct IOSMainWindow: View {
             transitionNamespace: nowPlayingTransition,
             isEnabled: !isPhoneLandscape
         ))
+        .onChange(of: selectedTab) { tab in
+            phoneSearchFocusRequested = tab.ownsSearchField(atRoot: searchPath.isEmpty) && phoneSearchText.isEmpty
+        }
+    }
+
+    // Keep the editor in the search stack. A TabView-wide search controller
+    // can outlive a tab change and cover the library title and settings button.
+    private func phoneSearchStack(visibleTab: IOSTab) -> some View {
+        tabStack(.search) {
+            SearchPageContent(text: $phoneSearchText, placement: .phoneInline,
+                              focusRequested: $phoneSearchFocusRequested,
+                              inputActive: visibleTab.ownsSearchField(atRoot: searchPath.isEmpty))
+                .id(account.sessionRevision)
+        }
     }
 
     #if compiler(>=6.2)
@@ -1127,17 +1142,8 @@ public struct IOSMainWindow: View {
                 }
             }
             Tab(value: .search, role: .search) {
-                tabStack(.search) {
-                    // Landscape hides the system bar. Keep the same query and navigation stack.
-                    SearchPageContent(text: $phoneSearchText, placement: isPhoneLandscape ? .phoneInline : .phoneBar)
-                        .id(account.sessionRevision)
-                }
+                phoneSearchStack(visibleTab: nativeTab)
             }
-        }
-        .searchable(text: $phoneSearchText, prompt: Text("搜索歌曲、歌手、专辑、歌单"))
-        .onChange(of: phoneSearchText) { _ in
-            // The bar remains usable while a chart or a result detail is pushed.
-            if nativeTab == .search, !searchPath.isEmpty { searchPath = [] }
         }
         // A tap on the bar goes through `tabSelection`, so it still pushes the pages;
         // changes made from code (the landscape bar, Cover Flow) are mirrored back.
@@ -1159,12 +1165,7 @@ public struct IOSMainWindow: View {
                     page(.home, width: width) { tabStack(.home) { HomeView() } }
                     page(.explore, width: width) { tabStack(.explore) { PhoneExploreView().id(account.sessionRevision) } }
                     page(.library, width: width) { tabStack(.library) { LibraryView(showLogin: $showLogin) } }
-                    page(.search, width: width) {
-                        tabStack(.search) {
-                            SearchPageContent(text: $phoneSearchText, placement: .phoneInline)
-                                .id(account.sessionRevision)
-                        }
-                    }
+                    page(.search, width: width) { phoneSearchStack(visibleTab: selectedTab) }
                 }
             }
             // Changes made under Cover Flow's own row push follow at once.

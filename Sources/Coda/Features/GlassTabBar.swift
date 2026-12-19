@@ -14,6 +14,11 @@ extension IOSTab {
     ]
 
     static let phoneOrder: [IOSTab] = barItems.map(\.tab) + [.search]
+
+    // An offscreen search stack can remain mounted while another tab is visible.
+    func ownsSearchField(atRoot: Bool) -> Bool {
+        self == .search && atRoot
+    }
 }
 
 private struct CompactWindowLayoutKey: EnvironmentKey {
@@ -245,7 +250,6 @@ struct IOSMiniPlayerBar: View {
 
     var body: some View {
         playerBarSurface
-            .simultaneousGesture(expandGesture)
     }
 
     @ViewBuilder
@@ -268,8 +272,9 @@ struct IOSMiniPlayerBar: View {
         HStack(spacing: presentation.isInline ? 8 : 10) {
             Button(action: showNowPlaying) {
                 trackSummary
+                    .frame(minHeight: presentation.isInline ? 34 : 40)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(MiniPlayerButtonStyle(player: player))
             .accessibilityLabel(nowPlayingAccessibilityLabel)
             .accessibilityHint("轻点展开，左滑下一曲，右滑上一曲")
 
@@ -308,17 +313,14 @@ struct IOSMiniPlayerBar: View {
 
             VStack(alignment: .leading, spacing: 1) {
                 PlaybackMarqueeText(player.currentTrack?.name ?? String(localized: "未在播放"))
-                    .font(.subheadline.weight(.semibold))
+                    .font(presentation.isInline ? .system(size: 12, weight: .semibold) : .subheadline.weight(.semibold))
                     .foregroundStyle(ink ?? .primary)
                     .lineLimit(1)
 
-                // The compact inline accessory has room for the title only.
-                if !presentation.isInline {
-                    PlaybackMarqueeText(player.currentTrack?.artistNames ?? "Coda")
-                        .font(.caption)
-                        .foregroundStyle(ink.map { $0.opacity(0.6) } ?? .secondary)
-                        .lineLimit(1)
-                }
+                MiniPlayerSubtitle(player: player, fallback: player.currentTrack?.artistNames ?? "Coda",
+                                   inline: presentation.isInline, ink: ink)
+                    .font(presentation.isInline ? .system(size: 10.5) : .caption)
+                    .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -340,23 +342,6 @@ struct IOSMiniPlayerBar: View {
             return title
         }
         return "\(title)，\(artist)"
-    }
-
-    private var expandGesture: some Gesture {
-        DragGesture(minimumDistance: 8)
-            .onEnded { value in
-                if player.routeBarSwipe(value) { return }
-                guard abs(value.translation.height) > abs(value.translation.width) else { return }
-                #if os(iOS)
-                guard NowPlayingPresentationMetrics.shouldExpandFromMiniPlayer(
-                    translation: value.translation.height,
-                    predictedTranslation: value.predictedEndTranslation.height
-                ) else { return }
-                #else
-                guard value.translation.height < -24 || value.predictedEndTranslation.height < -60 else { return }
-                #endif
-                showNowPlaying()
-            }
     }
 
     private func showNowPlaying() {

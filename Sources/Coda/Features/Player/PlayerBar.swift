@@ -86,7 +86,6 @@ struct AdaptiveCapsulePlayerBar: View {
         .blocksTouchPassThrough(in: Capsule())
         .modifier(FloatingGlassSurface(shape: Capsule(), interactive: true, isZoomSource: transitionNamespace != nil))
         .modifier(CapsuleZoomSource(namespace: transitionNamespace))
-        .simultaneousGesture(expandGesture)
         #if os(iOS)
         .sheet(item: $favoriteSheetTrack) { AddToPlaylistSheet(track: $0) }
         #endif
@@ -148,48 +147,36 @@ struct AdaptiveCapsulePlayerBar: View {
     ) -> some View {
         ZStack(alignment: .bottom) {
             HStack(spacing: 4) {
-                HStack(spacing: 9) {
-                    Button(action: showNowPlaying) {
+                Button(action: showNowPlaying) {
+                    HStack(spacing: 9) {
                         CachedAsyncImage(url: player.currentTrack?.album.picUrl?.resizedImageURL(128))
                             .frame(width: 32, height: 32)
                             .clipShape(Circle())
-                            .overlay(
-                                Circle()
-                                    .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
-                            )
+                            .overlay(Circle().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
                             .shadow(color: .black.opacity(0.14), radius: 3, y: 1)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(nowPlayingAccessibilityLabel)
-                    .accessibilityHint("打开正在播放")
-                    .accessibilityIdentifier("iPadOpenNowPlaying")
-
-                    VStack(alignment: .leading, spacing: 1) {
-                        HStack(spacing: 4) {
-                            Button(action: showNowPlaying) {
-                                PlaybackMarqueeText(player.currentTrack?.name ?? String(localized: "未在播放"))
-                                    .font(.system(size: 13.5, weight: .semibold))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                            }
-                            .buttonStyle(.plain)
-
-                            if let track = player.currentTrack {
-                                inlineFavoriteStar(for: track)
-                            }
-                        }
-
-                        Button(action: showNowPlaying) {
-                            PlaybackMarqueeText(subtitleText)
+                        VStack(alignment: .leading, spacing: 1) {
+                            PlaybackMarqueeText(player.currentTrack?.name ?? String(localized: "未在播放"))
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            MiniPlayerSubtitle(player: player, fallback: subtitleText)
                                 .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
-                        .buttonStyle(.plain)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
                 }
-                .padding(.bottom, 5)
+                .buttonStyle(MiniPlayerButtonStyle(player: player))
+                .accessibilityLabel(nowPlayingAccessibilityLabel)
+                .accessibilityHint("轻点展开，左滑下一曲，右滑上一曲")
+                .accessibilityIdentifier("iPadOpenNowPlaying")
+                .padding(.bottom, 6)
+
+                if let track = player.currentTrack {
+                    inlineFavoriteStar(for: track)
+                        .padding(.bottom, 6)
+                }
 
                 #if os(macOS)
                 if showsInlineMore, showsDesktopLyrics {
@@ -351,23 +338,6 @@ struct AdaptiveCapsulePlayerBar: View {
         let title = player.currentTrack?.name ?? String(localized: "正在播放")
         guard let artist = player.currentTrack?.artistNames, !artist.isEmpty else { return title }
         return "\(title)，\(artist)"
-    }
-
-    private var expandGesture: some Gesture {
-        DragGesture(minimumDistance: 8)
-            .onEnded { value in
-                if player.routeBarSwipe(value) { return }
-                guard abs(value.translation.height) > abs(value.translation.width) else { return }
-                #if os(iOS)
-                guard NowPlayingPresentationMetrics.shouldExpandFromMiniPlayer(
-                    translation: value.translation.height,
-                    predictedTranslation: value.predictedEndTranslation.height
-                ) else { return }
-                #else
-                guard value.translation.height < -24 || value.predictedEndTranslation.height < -60 else { return }
-                #endif
-                showNowPlaying()
-            }
     }
 
     private func showNowPlaying() {
@@ -599,18 +569,18 @@ private struct DockedPlayerBar: View {
                         .frame(height: 18)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                    PlaybackMarqueeText(player.currentTrack?.artistNames ?? "Coda")
+                    MiniPlayerSubtitle(player: player, fallback: player.currentTrack?.artistNames ?? "Coda")
                         .font(Theme.Typography.secondary)
                         .frame(height: 16)
-                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .simultaneousGesture(DragGesture(minimumDistance: 14).onEnded { _ = player.routeBarSwipe($0) })
+        .buttonStyle(MiniPlayerButtonStyle(player: player))
+        .accessibilityLabel(Text(verbatim: [player.currentTrack?.name, player.currentTrack?.artistNames]
+            .compactMap { $0 }.joined(separator: "，")))
         .accessibilityHint("轻点展开，左滑下一曲，右滑上一曲")
         .accessibilityIdentifier("iPadOpenNowPlaying")
     }

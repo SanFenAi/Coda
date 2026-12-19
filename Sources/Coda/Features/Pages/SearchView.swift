@@ -342,8 +342,9 @@ struct SearchView: View {
 
 /// The phone tab and in-page fields share one query, one search session and the same results.
 struct SearchPageContent: View {
-    enum Placement { case combined, phoneInline, phoneBar }
+    enum Placement { case combined, phoneInline }
     private let placement: Placement
+    private let inputActive: Bool
     private var phoneLayout = PhonePageLayout()
     @StateObject private var session: SearchSession
     @ObservedObject private var mode = AggregateMode.shared
@@ -356,8 +357,10 @@ struct SearchPageContent: View {
     @Environment(\.iPadChrome) private var iPadChrome
     #endif
 
-    init(text: Binding<String>, placement: Placement, focusRequested: Binding<Bool> = .constant(false)) {
+    init(text: Binding<String>, placement: Placement, focusRequested: Binding<Bool> = .constant(false),
+         inputActive: Bool = true) {
         self.placement = placement
+        self.inputActive = inputActive
         _focusRequested = focusRequested
         _searchText = text
         _session = StateObject(wrappedValue: SearchSession(query: text.wrappedValue))
@@ -418,6 +421,50 @@ struct SearchPageContent: View {
 
     private var inlineSearchField: some View {
         HStack(spacing: Theme.Spacing.small) {
+            if placement == .phoneInline {
+                searchFieldContents
+                    .compatGlass(in: Capsule())
+                    .contentShape(Capsule())
+                if searchFocused {
+                    Button { searchFocused = false } label: {
+                        Image(systemName: "xmark")
+                            .font(.body.weight(.semibold))
+                            .frame(width: 46, height: 46)
+                            .compatGlass(interactive: true, in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("收起键盘")
+                }
+            } else {
+                searchFieldContents
+                    .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(placement == .phoneInline ? "phoneSearchBar" : "iPadSearchBar")
+        .disabled(!inputActive)
+        .task(id: focusRequested && inputActive) {
+            guard focusRequested, inputActive else { return }
+            // Consume each request once. Returning from a chart or a result
+            // should not summon the keyboard again.
+            await Task.yield()
+            guard !Task.isCancelled, focusRequested, inputActive else { return }
+            focusRequested = false
+            #if os(macOS)
+            searchFocused = true
+            #else
+            if placement == .phoneInline { searchFocused = true }
+            #endif
+        }
+        .onChange(of: inputActive) { active in
+            if !active { searchFocused = false }
+        }
+        .onDisappear { searchFocused = false }
+    }
+
+    private var searchFieldContents: some View {
+        HStack(spacing: Theme.Spacing.small) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
             TextField("搜索歌曲、歌手、专辑、歌单", text: $searchText)
@@ -446,36 +493,22 @@ struct SearchPageContent: View {
         .padding(.leading, Theme.Spacing.component)
         .padding(.trailing, searchText.isEmpty ? 16 : 4)
         .frame(minHeight: 48)
-        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(placement == .phoneInline ? "phoneSearchBar" : "iPadSearchBar")
-        .task(id: focusRequested) {
-            guard focusRequested else { return }
-            // Only a sidebar click requests focus. Consume it once the field is
-            // visible so returning from a pushed destination cannot replay it.
-            await Task.yield()
-            guard !Task.isCancelled, focusRequested else { return }
-            focusRequested = false
-            #if os(macOS)
-            // On iPad, opening Explore must not raise the keyboard; the field
-            // focuses only when tapped.
-            searchFocused = true
-            #endif
-        }
-        .onDisappear { searchFocused = false }
     }
 
     @ViewBuilder
     private var searchContent: some View {
         mixedResults
+            #if os(iOS)
+            .scrollDismissesKeyboard(.interactively)
+            #endif
     }
 
     private var mixedResults: some View {
         ScenePreservingScrollView {
             VStack(alignment: .leading, spacing: Theme.Spacing.section) {
                 #if os(iOS)
-                AppTabRootTitleHeader(pageGapBelow: Theme.Spacing.section + (placement == .phoneBar ? 0 : 8))
-                if placement != .phoneBar && (UIDevice.current.userInterfaceIdiom == .pad || phoneLayout.isEnabled) {
+                AppTabRootTitleHeader(pageGapBelow: Theme.Spacing.section + 8)
+                if UIDevice.current.userInterfaceIdiom == .pad || phoneLayout.isEnabled {
                     inlineSearchField
                         .padding(.horizontal, phoneLayout.contentInset)
                         .pageHeaderTopPadding(8)

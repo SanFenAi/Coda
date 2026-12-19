@@ -191,6 +191,7 @@ private extension View {
 
 private struct GeneralSettingsPage: View {
     @EnvironmentObject private var settings: SettingsManager
+    @AppStorage(MiniPlayerLyric.preferenceKey) private var showMiniPlayerLyrics = true
 
     var body: some View {
         #if os(macOS)
@@ -200,6 +201,7 @@ private struct GeneralSettingsPage: View {
             }
             Section {
                 Toggle("动态封面", isOn: $settings.motionCoverEnabled)
+                Toggle("播放条显示歌词", isOn: $showMiniPlayerLyrics)
                 Toggle("系统播放信息显示歌词", isOn: $settings.systemLyricsEnabled)
             } footer: {
                 Text("开启动态封面后，会将歌曲、专辑与歌手名称用于 Apple Music 网页匹配。宽屏播放页优先显示方形动态封面。")
@@ -226,6 +228,7 @@ private struct GeneralSettingsPage: View {
             }
             Section {
                 toggle("动态封面", detail: "竖屏播放与详情页显示大封面，宽屏显示方形封面。iOS 与 iPadOS 26 起也可在锁屏显示。", isOn: $settings.motionCoverEnabled)
+                toggle("播放条显示歌词", detail: "歌名下方显示当前歌词。没有歌词时显示歌手。", isOn: $showMiniPlayerLyrics)
                 toggle("系统播放信息显示歌词", detail: "锁屏与控制中心显示当前歌词，副标题显示歌名和歌手。没有歌词时显示常规歌曲信息。", isOn: $settings.systemLyricsEnabled)
             } header: {
                 Text("播放信息")

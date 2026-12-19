@@ -67,27 +67,71 @@ struct PlaybackMarqueeText: View {
     }
 }
 
-enum BarSwipe {
-    enum Direction { case previous, next }
-    static func direction(translation: CGSize, predicted: CGSize) -> Direction? {
-        let x = translation.width
-        guard abs(x) > abs(translation.height) * 1.4, abs(x) >= 22,
-              abs(x) >= 48 || (abs(predicted.width) > 100 && predicted.width * x > 0) else { return nil }
-        return x < 0 ? .next : .previous
+/// A recognized drag never becomes a tap, even if the finger returns to its
+/// starting point. Short drags and diagonal motions intentionally do nothing.
+enum MiniPlayerInput {
+    case tap
+    case drag(translation: CGSize, predicted: CGSize)
+
+    enum Action: Equatable { case open, previous, next }
+
+    static let dragDistance: CGFloat = 10
+
+    func action(canGoBack: Bool) -> Action? {
+        switch self {
+        case .tap:
+            return .open
+        case let .drag(translation, predicted):
+            let x = translation.width, y = translation.height
+            let dx = abs(x), dy = abs(y)
+            if dx > dy * 1.8 {
+                // Require actual movement even for a high-velocity flick.
+                let flick = dx >= 36 && abs(predicted.width) >= 130 && predicted.width * x > 0
+                guard dx >= 56 || flick else { return nil }
+                if x < 0 { return .next }
+                return canGoBack ? .previous : nil
+            }
+            // Preserve pull-up to open, without promoting a diagonal song swipe.
+            if y < 0, dy > dx * 2, dy >= 44 || (dy >= 32 && predicted.height <= -115) {
+                return .open
+            }
+            return nil
+        }
     }
 }
 
-extension PlayerService {
-    @MainActor
-    func routeBarSwipe(_ value: DragGesture.Value) -> Bool {
-        guard let direction = BarSwipe.direction(translation: value.translation,
-                                                 predicted: value.predictedEndTranslation) else { return false }
-        guard hasCurrentTrack else { return true }
-        switch direction {
-        case .previous:
-            if !isFMMode { previous() }
-        case .next: next()
-        }
-        return true
+/// Apply only to the cover and text. The transport controls, favorite button
+/// and scrubber are siblings, so a drag on them cannot also skip a track.
+struct MiniPlayerButtonStyle: PrimitiveButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    let player: PlayerService
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: MiniPlayerInput.dragDistance, coordinateSpace: .global)
+                    .exclusively(before: TapGesture())
+                    .onEnded { result in
+                        guard enabled, player.hasCurrentTrack else { return }
+                        let input: MiniPlayerInput
+                        switch result {
+                        case .first(let drag):
+                            input = .drag(translation: drag.translation, predicted: drag.predictedEndTranslation)
+                        case .second:
+                            input = .tap
+                        }
+                        switch input.action(canGoBack: !player.isFMMode) {
+                        case .open: configuration.trigger()
+                        case .previous: player.previous()
+                        case .next: player.next()
+                        case nil: break
+                        }
+                    }
+            )
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction {
+                if enabled && player.hasCurrentTrack { configuration.trigger() }
+            }
     }
 }

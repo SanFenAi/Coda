@@ -23,13 +23,99 @@ struct GlassPlayerTests {
         }
     }
 
-    @Test func horizontalSwipesIgnoreVerticalDragsAndTaps() {
-        let next = BarSwipe.direction(translation: CGSize(width: -50, height: 3), predicted: .zero)
-        let previous = BarSwipe.direction(translation: CGSize(width: 28, height: 0), predicted: CGSize(width: 180, height: 2))
-        #expect(next == .next)
-        #expect(previous == .previous)
-        #expect(BarSwipe.direction(translation: CGSize(width: 54, height: -120), predicted: .zero) == nil)
-        #expect(BarSwipe.direction(translation: CGSize(width: -9, height: 2), predicted: .zero) == nil)
+    private func gesture(_ dx: CGFloat, _ dy: CGFloat, predictedX: CGFloat = 0,
+                         predictedY: CGFloat = 0, canGoBack: Bool = true) -> MiniPlayerInput.Action? {
+        let input = MiniPlayerInput.drag(translation: CGSize(width: dx, height: dy),
+                                         predicted: CGSize(width: predictedX, height: predictedY))
+        return input.action(canGoBack: canGoBack)
+    }
+
+    @Test func onlyTheSearchRootOwnsTheKeyboard() {
+        for tab in [IOSTab.home, .explore, .library] {
+            #expect(!tab.ownsSearchField(atRoot: true))
+            #expect(!tab.ownsSearchField(atRoot: false))
+        }
+        #expect(IOSTab.search.ownsSearchField(atRoot: true))
+        #expect(!IOSTab.search.ownsSearchField(atRoot: false))
+    }
+
+    @Test func tapsOpenAndWeakOrRetractedDragsDoNothing() {
+        #expect(MiniPlayerInput.tap.action(canGoBack: true) == .open)
+        // Even if a recognized drag ends at the start, it must not open.
+        #expect(gesture(0, 0) == nil)
+        #expect(gesture(12, 3) == nil)
+        #expect(gesture(-18, -4, predictedX: -240) == nil)
+        #expect(gesture(30, -4, predictedX: 190) == nil)
+        #expect(gesture(42, 0, predictedX: -200) == nil)
+        #expect(gesture(-51, 0) == nil)
+    }
+
+    @Test func horizontalSwipesRequireClearDirectionAndDistance() {
+        #expect(gesture(-76, -13) == .next)
+        #expect(gesture(56, 0) == .previous)
+        #expect(gesture(-38, 2, predictedX: -160) == .next)
+        #expect(gesture(40, 0, predictedX: 145) == .previous)
+        #expect(gesture(85, 8, canGoBack: false) == nil)
+        #expect(gesture(-85, 8, canGoBack: false) == .next)
+    }
+
+    @Test func upwardDragsAreDistinctFromDiagonalAndDownwardMotion() {
+        #expect(gesture(-62, -48, predictedX: -200, predictedY: -190) == nil)
+        #expect(gesture(48, -73, predictedY: -240) == nil)
+        #expect(gesture(3, 86) == nil)
+        #expect(gesture(1, -19, predictedY: -181) == nil)
+        #expect(gesture(0, -51) == .open)
+        #expect(gesture(-4, -34, predictedY: -130) == .open)
+    }
+
+    @Test func miniPlayerCaptionFallsBackWithoutValidText() {
+        var lyrics = ParsedLyrics(lines: [
+            LyricLine(id: 0, time: 1, text: "   第一句\n副声部  "),
+            LyricLine(id: 1, time: 4, text: " \n "),
+            LyricLine(id: 2, time: 7, text: "最后一句")
+        ])
+        #expect(MiniPlayerLyric.current(lyrics, index: 0, enabled: true)?.text == "第一句 副声部")
+        #expect(MiniPlayerLyric.current(lyrics, index: 2, enabled: true)?.text == "最后一句")
+        #expect(MiniPlayerLyric.current(lyrics, index: 0, enabled: false) == nil)
+        #expect(MiniPlayerLyric.current(nil, index: 0, enabled: true) == nil)
+        for index: Int? in [nil, -1, 1, 3] {
+            #expect(MiniPlayerLyric.current(lyrics, index: index, enabled: true) == nil)
+        }
+        lyrics.isInstrumental = true
+        #expect(MiniPlayerLyric.current(lyrics, index: 0, enabled: true) == nil)
+    }
+
+    @Test @MainActor func pausedSeeksAndTrackChangesUseThePlayerCursor() {
+        let cursor = LyricsCursor()
+        let lyrics = ParsedLyrics(lines: [
+            LyricLine(id: 0, time: 0, text: "起始"),
+            LyricLine(id: 1, time: 4, text: "下一行")
+        ])
+        func seek(_ t: Double, _ offset: Double = 0) -> String? {
+            cursor.synchronize(lyrics: lyrics, at: t, playing: false, duration: 10,
+                               advanceTime: 0, timeOffset: offset)
+            return MiniPlayerLyric.current(lyrics, index: cursor.activeIndex, enabled: true)?.text
+        }
+        #expect(seek(1) == "起始")
+        #expect(seek(5) == "下一行")
+        #expect(seek(2) == "起始")
+        #expect(seek(3.5, 0.7) == "下一行")
+        cursor.synchronize(lyrics: nil, at: 0, playing: false)
+        #expect(cursor.activeIndex == nil)
+    }
+
+    @Test func lyricScrollingUsesSongTimeAndClampsTheEdges() throws {
+        let lyrics = ParsedLyrics(lines: [
+            LyricLine(id: 0, time: 1, text: "第一声部"),
+            LyricLine(id: 1, time: 1, text: "另一个声部"),
+            LyricLine(id: 2, time: 5, text: "结束")
+        ])
+        let line = try #require(MiniPlayerLyric.current(lyrics, index: 0, enabled: true))
+        #expect(line.end == 5)
+        #expect(line.progress(at: 0) == 0)
+        #expect(abs(line.progress(at: 3) - 0.5) < 0.0001)
+        #expect(line.progress(at: 9) == 1)
+        #expect(line.progress(at: .nan) == 0)
     }
 
     @Test func artworkVariantsDoNotCollide() {
