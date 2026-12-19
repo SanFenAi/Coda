@@ -39,7 +39,7 @@ jobs:
           plutil -lint "$app/Info.plist"
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
           test -x "$app/$exe"
-          xcrun lipo -verify_arch arm64 "$app/$exe"
+          xcrun lipo "$app/$exe" -verify_arch arm64
           stage="$(mktemp -d)"
           mkdir -p "$stage/Payload" dist
           ditto "$app" "$stage/Payload/CodaIOS.app"
