@@ -235,8 +235,9 @@ final class SettingsManager: ObservableObject {
             "settings.automixTransitions", "settings.automixOrder",
             "settings.loudnessCompensation", "settings.audioCacheLimit",
         ]
-        #if os(iOS)
         static let motionCover = "settings.motionCover"
+        static let systemLyrics = "settings.systemLyrics"
+        #if os(iOS)
         static let keepNowPlayingAwake = "settings.keepNowPlayingAwake"
         static let mixWithOtherApps = "settings.mixWithOtherApps"
         static let shakeToRotate = "settings.shakeToRotate"
@@ -460,18 +461,20 @@ final class SettingsManager: ObservableObject {
         didSet { RunLog.setting("与其他应用同时播放", oldValue, mixWithOtherApps); UserDefaults.standard.set(mixWithOtherApps, forKey: Keys.mixWithOtherApps) }
     }
 
-    /// Match albums with Apple Music's motion artwork and fill the iPhone
-    /// player's artwork page with it. Experimental, so off until chosen.
-    @Published var motionCoverEnabled: Bool {
-        didSet { RunLog.setting("动态封面", oldValue, motionCoverEnabled); UserDefaults.standard.set(motionCoverEnabled, forKey: Keys.motionCover) }
-    }
-
     /// Shake the device to flip between portrait and landscape, even with
     /// the system orientation lock on.
     @Published var shakeToRotate: Bool {
         didSet { RunLog.setting("摇一摇切换横竖屏", oldValue, shakeToRotate); UserDefaults.standard.set(shakeToRotate, forKey: Keys.shakeToRotate) }
     }
     #endif
+
+    /// Opt-in because matching sends track and artist names to Apple Music.
+    @Published var motionCoverEnabled: Bool {
+        didSet { RunLog.setting("动态封面", oldValue, motionCoverEnabled); UserDefaults.standard.set(motionCoverEnabled, forKey: Keys.motionCover) }
+    }
+    @Published var systemLyricsEnabled: Bool {
+        didSet { UserDefaults.standard.set(systemLyricsEnabled, forKey: Keys.systemLyrics) }
+    }
 
     /// Lock the desktop-lyrics capsule to the horizontal centre of the screen
     /// instead of the free-drag position (#48).
@@ -550,9 +553,10 @@ final class SettingsManager: ObservableObject {
         #if os(iOS)
         keepNowPlayingAwake = defaults.bool(forKey: Keys.keepNowPlayingAwake)
         mixWithOtherApps = defaults.bool(forKey: Keys.mixWithOtherApps)
-        motionCoverEnabled = defaults.bool(forKey: Keys.motionCover)
         shakeToRotate = defaults.bool(forKey: Keys.shakeToRotate)
         #endif
+        motionCoverEnabled = defaults.bool(forKey: Keys.motionCover)
+        systemLyricsEnabled = defaults.object(forKey: Keys.systemLyrics) as? Bool ?? true
         desktopLyricsCentered = defaults.object(forKey: Keys.desktopLyricsCentered) as? Bool ?? false
         wideCoverFlowEnabled = defaults.object(forKey: Keys.wideCoverFlowEnabled) as? Bool ?? true
         defaults.set(false, forKey: Keys.mainWindowAmbientBackground)

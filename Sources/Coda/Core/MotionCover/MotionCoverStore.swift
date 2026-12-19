@@ -22,6 +22,7 @@ final class MotionCoverStore {
     private static let unmatchedLifetime: TimeInterval = 86_400
     private static let failureLifetime: TimeInterval = 5 * 60
 
+    var systemArtworkURL: URL?
     private let directory: URL
     private let fetcher: MotionCoverFetcher
     private let now: () -> Date
@@ -53,15 +54,20 @@ final class MotionCoverStore {
     }
 
     /// The saved video, without waiting.
-    func cached(for track: Track) -> URL? {
-        guard let key = Self.albumKey(track), let file = entries[key]?.file else { return nil }
+    private func cacheKey(for track: Track, format: MotionCoverMatcher.Format) -> String? {
+        guard let key = Self.albumKey(track) else { return nil }
+        return format == .square ? "square|" + key : key
+    }
+
+    func cached(for track: Track, format: MotionCoverMatcher.Format = .tall) -> URL? {
+        guard let key = cacheKey(for: track, format: format), let file = entries[key]?.file else { return nil }
         let url = directory.appendingPathComponent(file)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
     /// The video for the song's album, matched and downloaded when needed.
-    func video(for track: Track) async -> URL? {
-        guard let album = Self.albumKey(track) else { return nil }
+    func video(for track: Track, format: MotionCoverMatcher.Format = .tall) async -> URL? {
+        guard let album = cacheKey(for: track, format: format) else { return nil }
         if let url = cached(for: track) {
             try? FileManager.default.setAttributes([.modificationDate: now()], ofItemAtPath: url.path)
             return url
@@ -72,7 +78,7 @@ final class MotionCoverStore {
 
         // Not tied to the caller: skipping on quickly must not throw away a
         // lookup that the next song of the album would start again.
-        let task = inflight[song] ?? Task { try await self.load(track, album: album, song: song) }
+        let task = inflight[song] ?? Task { try await self.load(track, album: album, song: song, format: format) }
         inflight[song] = task
         defer { if inflight[song] == task { inflight[song] = nil } }
         do {
@@ -84,11 +90,12 @@ final class MotionCoverStore {
         }
     }
 
-    private func load(_ track: Track, album: String, song: String) async throws -> URL? {
+    private func load(_ track: Track, album: String, song: String, format: MotionCoverMatcher.Format) async throws -> URL? {
         let started = generation
-        switch try await fetcher.find(track) {
+        switch try await fetcher.find(track, format: format) {
         case .video(let albumID, let playlist):
-            let name = "\(albumID).mp4"
+            guard UInt64(albumID) != nil else { throw Failure.badResponse }
+            let name = format == .square ? "\(albumID)-square.mp4" : "\(albumID).mp4"
             let url = directory.appendingPathComponent(name)
             if !FileManager.default.fileExists(atPath: url.path) {
                 try await fetcher.download(playlist, to: url)
@@ -122,6 +129,8 @@ final class MotionCoverStore {
     func clear() {
         generation += 1
         entries = [:]
+        for task in inflight.values { task.cancel() }
+        inflight.removeAll()
         failures = [:]
         try? FileManager.default.removeItem(at: directory)
     }
@@ -141,7 +150,7 @@ final class MotionCoverStore {
                 (url: url, size: Int64($0.fileSize ?? 0), used: $0.contentModificationDate ?? .distantPast)
             } }
         var total = files.reduce(0) { $0 + $1.size }
-        for file in files.sorted(by: { $0.used < $1.used }) where total > Self.maximumBytes && file.url.lastPathComponent != current {
+        for file in files.sorted(by: { $0.used < $1.used }) where total > Self.maximumBytes && file.url.lastPathComponent != current && file.url != systemArtworkURL {
             try? FileManager.default.removeItem(at: file.url)
             entries = entries.filter { $0.value.file != file.url.lastPathComponent }
             total -= file.size
@@ -177,13 +186,13 @@ struct MotionCoverFetcher: Sendable {
         return URLSession(configuration: configuration)
     }()
 
-    func find(_ track: Track) async throws -> MotionCoverMatcher.Outcome {
+    func find(_ track: Track, format: MotionCoverMatcher.Format = .tall) async throws -> MotionCoverMatcher.Outcome {
         try await MotionCoverMatcher(
             searchPage: { term in
                 try await page("search", query: [URLQueryItem(name: "term", value: term)])
             },
             albumPage: { id in try await page("album/\(id)") }
-        ).find(track)
+        ).find(track, format: format)
     }
 
     private func page(_ path: String, query: [URLQueryItem] = []) async throws -> String {

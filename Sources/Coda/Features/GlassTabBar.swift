@@ -271,7 +271,7 @@ struct IOSMiniPlayerBar: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(nowPlayingAccessibilityLabel)
-            .accessibilityHint("打开正在播放")
+            .accessibilityHint("轻点展开，左滑下一曲，右滑上一曲")
 
             if !presentation.isInline {
                 PlayerTransportButton(icon: "backward.fill", label: "上一首", size: controlIconSize,
@@ -302,18 +302,19 @@ struct IOSMiniPlayerBar: View {
                     width: artworkSize,
                     height: artworkSize
                 )
-                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
+                .clipShape(Circle())
+                .overlay(Circle().strokeBorder(.white.opacity(0.27), lineWidth: 0.8))
                 .shadow(color: .black.opacity(0.15), radius: 4, y: 1)
 
             VStack(alignment: .leading, spacing: 1) {
-                Text(player.currentTrack?.name ?? String(localized: "未在播放"))
+                PlaybackMarqueeText(player.currentTrack?.name ?? String(localized: "未在播放"))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(ink ?? .primary)
                     .lineLimit(1)
 
                 // The compact inline accessory has room for the title only.
                 if !presentation.isInline {
-                    Text(player.currentTrack?.artistNames ?? "Coda")
+                    PlaybackMarqueeText(player.currentTrack?.artistNames ?? "Coda")
                         .font(.caption)
                         .foregroundStyle(ink.map { $0.opacity(0.6) } ?? .secondary)
                         .lineLimit(1)
@@ -344,6 +345,8 @@ struct IOSMiniPlayerBar: View {
     private var expandGesture: some Gesture {
         DragGesture(minimumDistance: 8)
             .onEnded { value in
+                if player.routeBarSwipe(value) { return }
+                guard abs(value.translation.height) > abs(value.translation.width) else { return }
                 #if os(iOS)
                 guard NowPlayingPresentationMetrics.shouldExpandFromMiniPlayer(
                     translation: value.translation.height,

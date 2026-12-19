@@ -241,7 +241,7 @@ struct NowPlayingView: View {
     }
 
     private var motionCoverEnabled: Bool {
-        UIDevice.current.userInterfaceIdiom == .phone && settings.motionCoverEnabled && !reducePlayerMotion
+        settings.motionCoverEnabled && !reducePlayerMotion
     }
 
     /// The artwork page is filled by the motion cover. Until its first frame
@@ -1326,6 +1326,11 @@ struct NowPlayingView: View {
                     .transition(.opacity)
             }
         }
+        .overlay {
+            if size > 80, let track = player.currentTrack, settings.motionCoverEnabled, !reducePlayerMotion {
+                SquareMotionArtwork(track: track, playing: player.isPlaying)
+            }
+        }
         .modifier(PlayerArtworkFrame(size: size, style: .detail, cornerRadius: cornerRadius))
         .shadow(color: .black.opacity(0.45), radius: 36, y: 18)
         .animation(.easeIn(duration: 0.25), value: artworkImage != nil)
@@ -1545,7 +1550,7 @@ private struct NowPlayingTrackInfoRow: View {
     ) -> some View {
         VStack(alignment: alignment, spacing: usesPortraitHeaderSizing ? 2 : Theme.Spacing.tight) {
             HStack(spacing: 6) {
-                Text(player.currentTrack?.name ?? "")
+                PlaybackMarqueeText(player.currentTrack?.name ?? "")
                     .font(titleFont)
                     .foregroundStyle(.white)
                     .lineLimit(1)

@@ -91,7 +91,7 @@ struct NowPlayingMotionCover: View {
         GeometryReader { geometry in
             let width = geometry.size.width
             // Apple's phone cut is 3:4; a square video is cropped to it.
-            let height = min(width * 4 / 3, geometry.size.height)
+            let height = geometry.size.height
             ZStack(alignment: .top) {
                 cover.base
                 LoopingVideo(url: cover.url, playing: playing, onReady: onReady)
@@ -114,7 +114,7 @@ struct NowPlayingMotionCover: View {
     }
 }
 
-private struct LoopingVideo: UIViewRepresentable {
+struct LoopingVideo: UIViewRepresentable {
     let url: URL
     let playing: Bool
     let onReady: () -> Void
@@ -145,9 +145,9 @@ final class LoopingVideoView: UIView {
     init(url: URL) {
         super.init(frame: .zero)
         player.isMuted = true
+        player.audiovisualBackgroundPlaybackPolicy = .pauses
         player.allowsExternalPlayback = false
         player.preventsDisplaySleepDuringVideoPlayback = false
-        player.audiovisualBackgroundPlaybackPolicy = .pauses
         looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
         let layer = layer as! AVPlayerLayer
         layer.videoGravity = .resizeAspectFill

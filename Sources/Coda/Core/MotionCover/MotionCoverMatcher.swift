@@ -4,6 +4,17 @@ import Foundation
 /// one release, so the release has to match, not just the song: the wrong
 /// moving cover is worse than the right still one.
 struct MotionCoverMatcher: Sendable {
+    enum Format: String, Sendable {
+        case tall, square
+
+        func playlist(in album: AppleMusicPage.Album) -> URL? {
+            switch self {
+            case .tall: return album.tallVideo ?? album.squareVideo
+            case .square: return album.squareVideo
+            }
+        }
+    }
+
     enum Outcome: Equatable, Sendable {
         case video(albumID: String, playlist: URL)
         /// The release was found and has no motion artwork.
@@ -19,7 +30,7 @@ struct MotionCoverMatcher: Sendable {
     let searchPage: @Sendable (String) async throws -> String
     let albumPage: @Sendable (String) async throws -> String
 
-    func find(_ track: Track) async throws -> Outcome {
+    func find(_ track: Track, format: Format = .tall) async throws -> Outcome {
         let target = RecordingTarget(track: track)
         guard !target.album.isEmpty, let artist = track.artists.first?.name, !artist.isEmpty else { return .unmatched }
         var opened = Set<String>()
@@ -31,7 +42,7 @@ struct MotionCoverMatcher: Sendable {
                 guard let album = AppleMusicPage.album(try await albumPage(id)),
                       Self.accepts(album, track: track, target: target) else { continue }
                 matched = true
-                if let playlist = album.tallVideo ?? album.squareVideo { return .video(albumID: album.id, playlist: playlist) }
+                if let playlist = format.playlist(in: album) { return .video(albumID: album.id, playlist: playlist) }
             }
             return nil
         }

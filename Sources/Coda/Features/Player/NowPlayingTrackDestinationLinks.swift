@@ -12,6 +12,12 @@ struct NowPlayingTrackDestinationLinks: View {
     }
 
     var body: some View {
+        PlaybackMarquee(identity: track.artistNames) {
+            artistLinks
+        }
+    }
+
+    private var artistLinks: some View {
         HStack(spacing: 0) {
             if artists.isEmpty {
                 Text(track.artistNames)
@@ -36,6 +42,7 @@ struct NowPlayingTrackDestinationLinks: View {
         .font(font)
         .foregroundStyle(color)
         .lineLimit(1)
+        .truncationMode(.tail)
         .accessibilityElement(children: .contain)
     }
 }

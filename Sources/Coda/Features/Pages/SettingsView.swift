@@ -199,6 +199,12 @@ private struct GeneralSettingsPage: View {
                 themePicker
             }
             Section {
+                Toggle("动态封面", isOn: $settings.motionCoverEnabled)
+                Toggle("系统播放信息显示歌词", isOn: $settings.systemLyricsEnabled)
+            } footer: {
+                Text("开启动态封面后，会将歌曲、专辑与歌手名称用于 Apple Music 网页匹配。宽屏播放页优先显示方形动态封面。")
+            }
+            Section {
                 Toggle("桌面歌词", isOn: $settings.showDesktopLyrics)
                 if settings.showDesktopLyrics {
                     Toggle("桌面歌词水平居中", isOn: $settings.desktopLyricsCentered)
@@ -218,14 +224,13 @@ private struct GeneralSettingsPage: View {
                     toggle("摇一摇切换横竖屏", detail: "开启系统竖排方向锁定时也可切换", isOn: $settings.shakeToRotate)
                 }
             }
-            if UIDevice.current.userInterfaceIdiom == .phone {
-                Section {
-                    toggle("动态封面", detail: "用歌名、歌手与专辑名在 Apple Music 网页匹配动态封面，在播放页大封面中全屏显示", isOn: $settings.motionCoverEnabled)
-                } header: {
-                    Text("实验性功能")
-                } footer: {
-                    Text("每张专辑的视频约 10 MB，仅下载一次，低数据模式下不下载。匹配不到时显示静态封面。")
-                }
+            Section {
+                toggle("动态封面", detail: "竖屏播放与详情页显示大封面，宽屏显示方形封面。iOS 与 iPadOS 26 起也可在锁屏显示。", isOn: $settings.motionCoverEnabled)
+                toggle("系统播放信息显示歌词", detail: "锁屏与控制中心显示当前歌词，副标题显示歌名和歌手。没有歌词时显示常规歌曲信息。", isOn: $settings.systemLyricsEnabled)
+            } header: {
+                Text("播放信息")
+            } footer: {
+                Text("动态封面会将歌曲、专辑与歌手名称用于 Apple Music 网页匹配。低数据模式下不下载，未匹配时保留静态封面。")
             }
         }
         .settingsPageTitle("通用")

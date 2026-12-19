@@ -152,9 +152,9 @@ struct AdaptiveCapsulePlayerBar: View {
                     Button(action: showNowPlaying) {
                         CachedAsyncImage(url: player.currentTrack?.album.picUrl?.resizedImageURL(128))
                             .frame(width: 32, height: 32)
-                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .clipShape(Circle())
                             .overlay(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                Circle()
                                     .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
                             )
                             .shadow(color: .black.opacity(0.14), radius: 3, y: 1)
@@ -167,7 +167,7 @@ struct AdaptiveCapsulePlayerBar: View {
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 4) {
                             Button(action: showNowPlaying) {
-                                Text(player.currentTrack?.name ?? String(localized: "未在播放"))
+                                PlaybackMarqueeText(player.currentTrack?.name ?? String(localized: "未在播放"))
                                     .font(.system(size: 13.5, weight: .semibold))
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
@@ -180,7 +180,7 @@ struct AdaptiveCapsulePlayerBar: View {
                         }
 
                         Button(action: showNowPlaying) {
-                            Text(subtitleText)
+                            PlaybackMarqueeText(subtitleText)
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
@@ -356,6 +356,8 @@ struct AdaptiveCapsulePlayerBar: View {
     private var expandGesture: some Gesture {
         DragGesture(minimumDistance: 8)
             .onEnded { value in
+                if player.routeBarSwipe(value) { return }
+                guard abs(value.translation.height) > abs(value.translation.width) else { return }
                 #if os(iOS)
                 guard NowPlayingPresentationMetrics.shouldExpandFromMiniPlayer(
                     translation: value.translation.height,
@@ -588,14 +590,16 @@ private struct DockedPlayerBar: View {
         } label: {
             HStack(spacing: Theme.Spacing.control) {
                 CachedAsyncImage(url: player.currentTrack?.album.picUrl?.resizedImageURL(128))
-                    .modifier(PlayerArtworkFrame(size: 40, style: .dock))
+                    .frame(width: 40, height: 40)
+                    .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(.white.opacity(0.24), lineWidth: 0.7))
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(player.currentTrack?.name ?? String(localized: "未在播放"))
+                    PlaybackMarqueeText(player.currentTrack?.name ?? String(localized: "未在播放"))
                         .font(Theme.Typography.trackTitle)
                         .frame(height: 18)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                    Text(player.currentTrack?.artistNames ?? "Coda")
+                    PlaybackMarqueeText(player.currentTrack?.artistNames ?? "Coda")
                         .font(Theme.Typography.secondary)
                         .frame(height: 16)
                         .foregroundStyle(.secondary)
@@ -606,7 +610,8 @@ private struct DockedPlayerBar: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityHint("打开完整播放器")
+        .simultaneousGesture(DragGesture(minimumDistance: 14).onEnded { _ = player.routeBarSwipe($0) })
+        .accessibilityHint("轻点展开，左滑下一曲，右滑上一曲")
         .accessibilityIdentifier("iPadOpenNowPlaying")
     }
 
