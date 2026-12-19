@@ -1,0 +1,58 @@
+name: Coda iPhone · unsigned IPA
+on:
+  push:
+    branches: [iphone-search-charts]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iphone-search-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build Coda for iPhone without signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -d /Applications/Xcode_26.3.app/Contents/Developer ]]; then
+            export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
+          fi
+          xcodebuild -version
+          sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
+          [[ "${sdk%%.*}" -ge 26 ]] || { echo 'An iOS 26 SDK or newer is required.'; exit 1; }
+          xcodebuild -workspace ios/CodaIOS.xcworkspace -scheme CodaIOS \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/coda-dd" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            MARKETING_VERSION=0.1.7 CURRENT_PROJECT_VERSION=103 build
+          app="$RUNNER_TEMP/coda-dd/Build/Products/Release-iphoneos/CodaIOS.app"
+          plutil -lint "$app/Info.plist"
+          exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
+          test -x "$app/$exe"
+          xcrun lipo -verify_arch arm64 "$app/$exe"
+          stage="$(mktemp -d)"
+          mkdir -p "$stage/Payload" dist
+          ditto "$app" "$stage/Payload/CodaIOS.app"
+          ipa="$GITHUB_WORKSPACE/dist/Coda-iPhone-Search-0.1.7-unsigned.ipa"
+          (cd "$stage" && zip -qry "$ipa" Payload)
+          unzip -tq "$ipa"
+          shasum -a 256 "$ipa" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save unsigned IPA
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Coda-iPhone-Search-unsigned
+          path: dist/*.ipa
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
