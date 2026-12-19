@@ -66,10 +66,11 @@ struct GlassPlayerTests {
         var header = item("歌手 A", "artist", "2")
         var album = item("昨日", "album", "3")
         album["videoArtwork"] = ["video": "https://mvod.itunes.apple.com/album.m3u8"]
-        let songs: [String: Any] = ["id": "song-list", "items": [track, album]]
+        let shelf: [String: Any] = ["tracks": [track], "id": "featured-content-and-tracks"]
+        let songs: [String: Any] = ["id": "song-list", "items": [shelf, album]]
         let without = try page([["id": "artist-header", "items": [header]], songs])
         #expect(AppleMusicPage.artistProfile(without, expectedID: "2")?.video == nil)
-        header["videoArtwork"] = ["dictionary": ["motionArtistHeader": ["video": "https://mvod.itunes.apple.com/artist.m3u8"]]]
+        header["videoArtwork"] = ["dictionary": ["motionArtistSquare1x1": ["video": "https://mvod.itunes.apple.com/artist.m3u8"]]]
         let html = try page([["id": "artist-header", "items": [header]], songs])
         let profile = AppleMusicPage.artistProfile(html, expectedID: "2")
         #expect(profile?.video?.lastPathComponent == "artist.m3u8")
@@ -77,6 +78,43 @@ struct GlassPlayerTests {
         #expect(profile?.albums == ["昨日"])
         #expect(AppleMusicPage.artistProfile(html, expectedID: "9") == nil)
         #expect(AppleMusicPage.artistHits(html).map(\.id) == ["2"])
+    }
+
+
+    @Test @MainActor func diskHitsRespectTheRequestedAspectRatio() async throws {
+        let payload: [String: Any] = [
+            "id": 5, "name": "A song", "ar": [["id": 1, "name": "Artist"]],
+            "al": ["id": 2, "name": "Album"], "dt": 180000
+        ]
+        let track = try JSONDecoder().decode(Track.self, from: JSONSerialization.data(withJSONObject: payload))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("cache-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let key = try #require(MotionCoverStore.albumKey(track))
+        let index = [
+            key: MotionCoverStore.Entry(file: "1.mp4", matched: true, checkedAt: Date()),
+            "square|" + key: MotionCoverStore.Entry(file: "1-square.mp4", matched: true, checkedAt: Date())
+        ]
+        for name in ["1.mp4", "1-square.mp4"] {
+            try Data([0]).write(to: directory.appendingPathComponent(name))
+        }
+        try JSONEncoder().encode(index).write(to: directory.appendingPathComponent("index.json"))
+        let store = MotionCoverStore(directory: directory)
+        let square = await store.video(for: track, format: .square)
+        let portrait = await store.video(for: track, format: .tall)
+        #expect(square?.lastPathComponent == "1-square.mp4")
+        #expect(portrait?.lastPathComponent == "1.mp4")
+        store.clear()
+        #expect(store.cached(for: track, format: .square) == nil)
+        #expect(store.cached(for: track, format: .tall) == nil)
+    }
+
+    @Test func localizedNamesRequireCorroboration() {
+        let target = ArtistMotionTarget(id: 1, name: "周杰伦", aliases: [], songs: ["晴天", "七里香"], albums: ["七里香"])
+        let uncertain = AppleArtistPage(id: "2", name: "Jay Chou", songs: ["七里香"], albums: ["七里香"], video: nil)
+        let confirmed = AppleArtistPage(id: "3", name: "Jay Chou", songs: ["晴天", "七里香"], albums: ["七里香"], video: nil)
+        #expect(ArtistMotionMatcher.best([uncertain], target: target) == nil)
+        #expect(ArtistMotionMatcher.best([confirmed], target: target)?.id == "3")
     }
 
     @Test func noLyricsUseOrdinaryMetadata() {
@@ -88,21 +126,29 @@ struct GlassPlayerTests {
     /// Optional read-only probe. It has no account credentials and never downloads a video.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CODA_ARTIST_PROBE"] == "1"))
     func samplePublicCatalog() async {
-        let url = URL(string: "https://music.apple.com/us/artist/taylor-swift/159260351")!
+        let url = URL(string: "https://music.apple.com/us/artist/billie-eilish/1065981054")!
         var request = URLRequest(url: url, timeoutInterval: 12)
         request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", forHTTPHeaderField: "User-Agent")
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
             let html = String(decoding: data, as: UTF8.self)
-            let found = AppleMusicPage.artistProfile(html, expectedID: "159260351")
+            let found = AppleMusicPage.artistProfile(html, expectedID: "1065981054")
             print("Artist fixture status", (response as? HTTPURLResponse)?.statusCode ?? 0, "parsed", found != nil,
                   "video", found?.video != nil, "songs", found?.songs.count ?? 0, "albums", found?.albums.count ?? 0)
-            if found?.video == nil {
-                let regex = try NSRegularExpression(pattern: #""(?:motion[A-Za-z0-9]+|[A-Za-z0-9]*[vV]ideo[A-Za-z0-9]*|artist-[\w-]+)""#)
-                let keys = regex.matches(in: html, range: NSRange(html.startIndex..., in: html))
-                    .compactMap { Range($0.range, in: html).map { String(html[$0]) } }
-                print("Artist fixture schema", Set(keys).sorted().prefix(45))
+            if let playlist = found?.video {
+                let session = MotionCoverFetcher.defaultSession
+                let (master, _) = try await session.data(from: playlist)
+                if let variant = MotionCoverPlaylist.variant(in: String(decoding: master, as: UTF8.self), at: playlist) {
+                    let (bytes, _) = try await session.data(from: variant)
+                    let video = MotionCoverPlaylist.mediaFile(in: String(decoding: bytes, as: UTF8.self), at: variant)
+                    print("Artist fixture media", video != nil, "size", video?.length ?? 0)
+                } else { print("Artist fixture no usable rendition") }
             }
+            let example = ArtistMotionTarget(id: 7, name: "周杰伦", aliases: ["Jay Chou"],
+                                             songs: ["晴天", "七里香"], albums: ["范特西"])
+            let match = try await MotionCoverFetcher().findArtist(example)
+            print("Artist fixture search parsed", match != nil, "video", match?.video != nil,
+                  "songs", match?.songs.count ?? 0, "albums", match?.albums.count ?? 0)
         } catch { print("Artist fixture unavailable", error.localizedDescription) }
     }
 }

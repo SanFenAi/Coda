@@ -43,11 +43,25 @@ struct ArtistMotionMatcher: Sendable {
     let searchPage: @Sendable (String) async throws -> String
     let artistPage: @Sendable (String) async throws -> String
 
+    // Some storefronts display only the English credit for a Chinese search
+    // (and vice versa). A differently written name needs two independent works.
+    static func crossesScripts(_ name: String, target: ArtistMotionTarget) -> Bool {
+        func han(_ s: String) -> Bool {
+            s.unicodeScalars.contains { (0x3400...0x9fff).contains($0.value) }
+        }
+        func latin(_ s: String) -> Bool {
+            s.range(of: "[A-Za-z]", options: .regularExpression) != nil
+        }
+        return target.names.contains { (han($0) && !han(name) && latin(name)) || (latin($0) && !han($0) && han(name)) }
+    }
+
     static func best(_ pages: [AppleArtistPage], target: ArtistMotionTarget) -> AppleArtistPage? {
         let ranked = pages.compactMap { page -> (page: AppleArtistPage, score: Int)? in
-            guard target.matches(page.name) else { return nil }
-            let score = page.songs.intersection(target.songs).count * 2
-                + page.albums.intersection(target.albums).count * 3
+            let songs = page.songs.intersection(target.songs)
+            let albums = page.albums.intersection(target.albums)
+            let localizedMatch = songs.union(albums).count >= 2 && crossesScripts(page.name, target: target)
+            guard target.matches(page.name) || localizedMatch else { return nil }
+            let score = songs.count * 2 + albums.count * 3
             return (page, score)
         }.sorted { $0.score > $1.score }
         guard let winner = ranked.first else { return nil }
@@ -57,6 +71,7 @@ struct ArtistMotionMatcher: Sendable {
 
     func find(_ target: ArtistMotionTarget) async throws -> AppleArtistPage? {
         var ids: [String] = []
+        var localized: [String] = []
         var seen = Set<String>()
         // Include both scripts as search terms when a catalog only indexes one.
         var queries = Array(target.names.prefix(3))
@@ -72,9 +87,14 @@ struct ArtistMotionMatcher: Sendable {
             for hit in hits where target.matches(hit.name) && seen.insert(hit.id).inserted {
                 ids.append(hit.id)
             }
+            if let first = hits.first, !seen.contains(first.id),
+               Self.crossesScripts(first.name, target: target), !localized.contains(first.id) {
+                localized.append(first.id)
+            }
             if ids.count >= 5 { break }
         }
         var pages: [AppleArtistPage] = []
+        ids.append(contentsOf: localized.filter { !seen.contains($0) }.prefix(2))
         for id in ids.prefix(5) {
             try Task.checkCancellation()
             guard let page = AppleMusicPage.artistProfile(try await artistPage(id), expectedID: id) else { continue }

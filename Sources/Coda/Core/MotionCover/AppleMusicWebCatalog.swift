@@ -122,7 +122,11 @@ enum AppleMusicPage {
             return value.kind == "artist" && value.id == expectedID
         }), let name = header["title"] as? String ?? titles(header["titleLinks"]).first else { return nil }
         var songs = Set<String>(), albums = Set<String>()
-        for item in sections.flatMap(items) {
+        // Top Songs on current artist pages live inside the featured-content
+        // shelf. Older storefronts still send one song per section item.
+        let rows = sections.flatMap(items)
+        let tracks = rows.flatMap { $0["tracks"] as? [Object] ?? [] }
+        for item in rows + tracks {
             guard let descriptor = descriptor(item),
                   let title = item["title"] as? String ?? titles(item["titleLinks"]).first else { continue }
             let key = RecordingMatcher.normalized(title)
@@ -137,7 +141,8 @@ enum AppleMusicPage {
     /// Only consider video in the artist header, never a promoted record below it.
     private static func artistVideo(_ header: Object) -> URL? {
         let preferred = ["motionArtistPortrait", "motionArtistFullScreen", "motionDetailTall",
-                         "motionArtistSquare", "motionDetailSquare", "motionArtistHeader"]
+                         "motionArtistSquare1x1", "motionArtistSquare", "motionDetailSquare",
+                         "motionArtistHeader", "motionArtistFullscreen16x9", "motionArtistWide16x9"]
         func from(_ value: Any?, depth: Int) -> URL? {
             guard depth < 7, let object = value as? Object else { return nil }
             for field in ["video", "hlsUrl", "url", "videoUrl"] {
@@ -148,15 +153,16 @@ enum AppleMusicPage {
                     return url
                 }
             }
-            for key in preferred + object.keys.sorted() where object[key] != nil {
+            let otherKeys = object.keys.filter { !preferred.contains($0) }.sorted()
+            for key in preferred + otherKeys where object[key] != nil {
                 if let video = from(object[key], depth: depth + 1) { return video }
             }
             return nil
         }
-        for key in ["tallVideoArtwork", "videoArtwork", "motionArtwork", "artwork", "video"] {
+        for key in ["tallVideoArtwork", "videoArtwork", "motionArtwork", "wideVideoArtwork", "artwork", "video"] {
             if let video = from(header[key], depth: 0) { return video }
         }
-        return from(header, depth: 0)
+        return nil
     }
 
     private static func video(_ artwork: Any?, _ key: String) -> URL? {
