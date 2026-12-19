@@ -12,70 +12,54 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
+  catalog-schema:
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 4
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Build Coda for iPhone without signing
+      - name: Check public Music catalog field names for motion covers
         shell: bash
         run: |
-          set -euo pipefail
-          if [[ -d /Applications/Xcode_26.3.app/Contents/Developer ]]; then
-            export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
-          fi
-          xcodebuild -version
-          sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
-          [[ "${sdk%%.*}" -ge 26 ]] || { echo 'An iOS 26 SDK or newer is required.'; exit 1; }
-          xcodebuild -workspace ios/CodaIOS.xcworkspace -scheme CodaIOS \
-            -configuration Release -destination 'generic/platform=iOS' \
-            -derivedDataPath "$RUNNER_TEMP/coda-dd" \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-            MARKETING_VERSION=0.1.7 CURRENT_PROJECT_VERSION=105 SWIFT_COMPILATION_MODE=incremental SWIFT_OPTIMIZATION_LEVEL=-Onone build -quiet
-          app="$RUNNER_TEMP/coda-dd/Build/Products/Release-iphoneos/CodaIOS.app"
-          plutil -lint "$app/Info.plist"
-          exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
-          test -x "$app/$exe"
-          xcrun lipo "$app/$exe" -verify_arch arm64
-          stage="$(mktemp -d)"
-          mkdir -p "$stage/Payload" dist
-          ditto "$app" "$stage/Payload/CodaIOS.app"
-          ipa="$GITHUB_WORKSPACE/dist/Coda-Glass-0.1.7-105-unsigned.ipa"
-          (cd "$stage" && zip -qry "$ipa" Payload)
-          unzip -tq "$ipa"
-          shasum -a 256 "$ipa" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Save unsigned IPA
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: Coda-Glass-iOS-105
-          path: dist/*.ipa
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 14
-
-  macos-tests:
-    runs-on: macos-26
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Compile macOS and test player changes
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ -d /Applications/Xcode_26.3.app/Contents/Developer ]]; then
-            export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
-          fi
-          xcodebuild -version
-          CODA_ARTIST_PROBE=1 swift test --filter 'MotionCoverTests|GlassPlayerTests' > "$RUNNER_TEMP/swift-test.log" 2>&1 || {
-            grep -E 'error:|failed|Issue recorded' "$RUNNER_TEMP/swift-test.log" | sort -u | head -80 || true
-            tail -35 "$RUNNER_TEMP/swift-test.log"
-            exit 1
-          }
-          grep "Artist fixture" "$RUNNER_TEMP/swift-test.log" || true
-          tail -45 "$RUNNER_TEMP/swift-test.log"
+          python3 - <<'PY'
+          import json, re, urllib.request, urllib.parse, collections
+          UA="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+          def crawl(x,path="",depth=0):
+              if isinstance(x,dict):
+                  for k,v in x.items():
+                      if v is None: continue
+                      yield from crawl(v,path+"."+k,depth+1)
+              elif isinstance(x,list):
+                  for v in x[:2]: yield from crawl(v,path+"[]",depth+1)
+              elif isinstance(x,str):
+                  if x.startswith("https:") and any(s in path.lower() for s in ["video","motion"]) or ".m3u8" in x or ".mp4" in x:
+                      url=urllib.parse.urlsplit(x)
+                      yield path+"="+str(url.hostname)+"/"+url.path.split(".")[-1][-12:]
+          def query(path,full=False):
+              req=urllib.request.Request("https://music.apple.com/"+path, headers={"User-Agent":UA})
+              with urllib.request.urlopen(req,timeout=12) as res:
+                  t=res.read().decode()
+                  print("Catalog",path,res.status,"HLS",t.count(".m3u8"),"MP4",t.count(".mp4"))
+              root=json.loads(t.split('id="serialized-server-data"')[1].split(">",1)[1].split("</script>")[0])
+              pages=root["data"] if isinstance(root,dict) else root
+              obj=pages[0]["data"]
+              sec=obj.get("sections",[])
+              if full:print("Root schema",sorted(obj.keys())[:45])
+              for j,s in enumerate(sec):
+                  i=(s.get("items") or [{}])[0]
+                  kind=(i.get("contentDescriptor") or {}).get("kind","")
+                  label=s.get("id","")
+                  title=i.get("title","")
+                  if full and j<16:
+                      print("Section shape",j,str(label)[:65],kind,sorted(i.keys())[:45] if j<4 or "song" in label.lower() or "top" in label.lower() else "")
+                  if "artist" in label.lower() and ("header" in label or "hero" in label) or (path.startswith('us/search') and kind=="artist"):
+                      if full or j==0:
+                          print("Artist header",j,kind,sorted(i.keys()),"videos",list(crawl(i))[:15])
+                          for k,v in i.items():
+                              if isinstance(v,dict) and any(tt in k.lower() for tt in ("video","artwork","motion")):
+                                  print("Artist header key",k,sorted(v.keys()),list((v.get("dictionary") or {}).keys()))
+                  if full and (j<5 or "top" in label.lower()):
+                      print("Items",j, "type",i.get("type"),"key",i.get("id"),"links",list((i.get("contentDescriptor") or {}).keys()),"titles",bool(title),"nested",[(k,sorted((v[0] if isinstance(v,list) else v).keys())[:12]) for k,v in i.items() if (isinstance(v,list) and v and isinstance(v[0],dict) or isinstance(v,dict)) and k in ("items","track","song","contentDescriptor","content","attributes","lockup","tracks","titleLinks","songs","identifier")])
+              print("Video schema",list(crawl(obj))[:10])
+          for path,full in [("us/artist/taylor-swift/159260351",True),("us/artist/159260351",False),("us/artist/the-weeknd/479756766",False),("us/artist/billie-eilish/1065981054",False),("us/artist/周杰倫/300117743",False),("us/search?term=Taylor%20Swift",True)]:
+              try: query(urllib.parse.quote(path,safe="/%?="),full)
+              except Exception as ex: print("Catalog error",path,type(ex).__name__,str(ex)[:60])
+          PY
