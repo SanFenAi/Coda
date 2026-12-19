@@ -35,7 +35,7 @@ struct ArtistDetailView: View {
     var body: some View {
         Group {
             if let artist {
-                SongCollectionSplitPage {
+                SongCollectionSplitPage(immersive: true) {
                     profileHeader(artist)
                 } content: {
                     if !hotSongs.isEmpty {
@@ -212,7 +212,10 @@ struct ArtistDetailView: View {
             subtitle: artist.alias.isEmpty ? String(localized: "歌手") : artist.alias.joined(separator: " / "),
             avatarURL: nil,
             metadataText: catalogText(artist),
-            showsAvatar: false
+            showsAvatar: false,
+            motionArtist: ArtistMotionTarget(id: artistID, name: artist.name, aliases: artist.alias,
+                                             songs: hotSongs.map(\.name),
+                                             albums: albumPages.items.map(\.name) + hotSongs.map { $0.album.name })
         ) {
             detailActions(artist)
         }
@@ -239,8 +242,10 @@ struct ArtistDetailView: View {
             isSaving: isUpdatingFollow,
             onToggleSaved: toggleFollow,
             onPlayAll: {
-                player.play(tracks: hotSongs, source: .artist(artistID),
-                            context: .artist(id: artistID, name: artist.name))
+                player.playCollection(hotSongs, source: .artist(artistID), context: .artist(id: artistID, name: artist.name), shuffled: false)
+            },
+            onShuffle: {
+                player.playCollection(hotSongs, source: .artist(artistID), context: .artist(id: artistID, name: artist.name), shuffled: true)
             },
             saveAccessibilityLabel: isFollowed ? String(localized: "取消关注歌手") : String(localized: "关注歌手"),
             saveAccessibilityIdentifier: "artistFollow",

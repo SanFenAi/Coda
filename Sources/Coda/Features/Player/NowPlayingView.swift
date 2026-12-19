@@ -137,13 +137,6 @@ struct NowPlayingView: View {
         .task(id: player.currentTrack?.id) {
             await player.loadCurrentLyricsIfNeeded()
         }
-        .task(id: MotionCoverRequest(trackID: player.currentTrack?.id, enabled: motionCoverEnabled,
-                                     presented: player.showNowPlaying)) {
-            // Browsing never triggers a lookup, and the cover stays in place
-            // while the closing page animates away.
-            guard player.showNowPlaying else { return }
-            await motionCover.load(motionCoverEnabled ? player.currentTrack : nil)
-        }
         #endif
         .onChange(of: player.currentTrack?.id) { _ in
             if playlistTrack != nil { playlistTrack = player.currentTrack }
@@ -230,6 +223,12 @@ struct NowPlayingView: View {
                 }
             }
             .animation(.easeInOut(duration: 0.45), value: motionCover.cover)
+            .task(id: MotionCoverRequest(trackID: player.currentTrack?.id,
+                                         enabled: motionCoverEnabled && usesPortraitLayout(size: size),
+                                         presented: player.showNowPlaying)) {
+                guard player.showNowPlaying else { return }
+                await motionCover.load(motionCoverEnabled && usesPortraitLayout(size: size) ? player.currentTrack : nil)
+            }
             #endif
     }
 
@@ -349,6 +348,7 @@ struct NowPlayingView: View {
 
     private func usesPortraitLayout(size: CGSize) -> Bool {
         #if os(iOS)
+        if UIDevice.current.userInterfaceIdiom == .phone { return size.height >= size.width }
         return size.width < 600 || size.height > size.width
         #else
         return false

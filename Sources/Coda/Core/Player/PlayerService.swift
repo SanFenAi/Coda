@@ -639,6 +639,15 @@ final class PlayerService: ObservableObject {
         qishuiContinuation.reset()
     }
 
+    /// Start a new collection in the requested order. Set the new order before
+    /// play() builds the queue, even when arriving from an FM station.
+    func playCollection(_ tracks: [Track], source: PlaySource, context: PlayContext, shuffled: Bool) {
+        guard !tracks.isEmpty else { return }
+        shuffleEnabled = shuffled
+        if shuffled, repeatMode == .one { repeatMode = .off }
+        play(tracks: tracks, source: source, startAt: shuffled ? tracks.randomElement() : tracks.first, context: context)
+    }
+
     func playQishuiScene(_ scene: QishuiListeningScene) {
         guard pendingQishuiScene != scene else { return }
         pause()

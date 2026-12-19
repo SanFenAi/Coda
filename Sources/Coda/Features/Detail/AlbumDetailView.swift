@@ -16,6 +16,7 @@ struct AlbumDetailView: View {
     @State private var authentication: String?
     @State private var filter = ""
     @State private var searchFocused = false
+    @State private var showSearch = false
     @State private var isSubscribing = false
     @ObservedObject private var downloads = DownloadManager.shared
 
@@ -47,6 +48,15 @@ struct AlbumDetailView: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            pageBody
+                .onChange(of: showSearch) { open in
+                    if open { DispatchQueue.main.async { proxy.scrollTo("immersiveSearch", anchor: .center) } }
+                }
+        }
+    }
+
+    private var pageBody: some View {
         Group {
             if let savedCollectionID, !downloads.network.connected || errorMessage != nil {
                 DownloadedMusicView(collectionID: savedCollectionID)
@@ -84,7 +94,7 @@ struct AlbumDetailView: View {
     private var onlineContent: some View {
         Group {
             if let album {
-                SongCollectionSplitPage {
+                SongCollectionSplitPage(immersive: true) {
                     albumHeader(album)
                 } content: {
                     if !tracks.isEmpty {
@@ -219,20 +229,28 @@ struct AlbumDetailView: View {
             avatarURL: album.artist?.picUrl,
             metadataText: album.publishTime > 0 ? "\(tracks.count) 首歌曲 · \(totalDuration) · \(Formatters.date(fromMS: album.publishTime))" : "\(tracks.count) 首歌曲 · \(totalDuration)",
             filter: $filter, searchFocused: $searchFocused,
-            searchPlaceholder: String(localized: "在专辑中搜索")
+            searchPlaceholder: String(localized: "在专辑中搜索"), albumSongs: tracks, presentedSearch: $showSearch
         ) {
             PlaylistPrimaryActions(
                 isSaved: isSubscribed, canSave: provider.supports(.collectionAlbums) && account.isLoggedIn(on: provider) && !isLoading,
                 canPlay: !displayedTracks.isEmpty, isSaving: isSubscribing,
                 onToggleSaved: toggleSubscribe,
                 onPlayAll: {
-                    player.play(tracks: displayedTracks, source: .album(albumID),
-                                context: .album(id: albumID, name: album.name))
+                    player.playCollection(displayedTracks, source: .album(albumID), context: .album(id: albumID, name: album.name), shuffled: false)
+                },
+                onShuffle: {
+                    player.playCollection(displayedTracks, source: .album(albumID), context: .album(id: albumID, name: album.name), shuffled: true)
                 },
                 saveAccessibilityLabel: isSubscribed ? String(localized: "取消收藏专辑") : String(localized: "收藏专辑"),
                 saveAccessibilityIdentifier: "albumSubscribe"
             ) {
                 Menu {
+                    #if os(iOS)
+                    Button {
+                        showSearch = true
+                        searchFocused = true
+                    } label: { Label("在专辑中搜索", systemImage: "magnifyingglass") }
+                    #endif
                     if let artist = album.artist {
                         NavigationLink(value: Destination.artist(artist.id)) {
                             Label("查看歌手", systemImage: "person.fill")

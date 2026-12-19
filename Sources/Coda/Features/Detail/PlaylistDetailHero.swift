@@ -8,7 +8,8 @@ import SwiftUI
 struct PlaylistHeader<Actions: View>: View {
     var phoneLayout = PhonePageLayout()
     @Environment(\.detailSidebarLayout) private var sidebarLayout
-    private var usesWideDetailHeader: Bool { !phoneLayout.isEnabled }
+    @Environment(\.immersiveCollection) private var immersive
+    private var usesWideDetailHeader: Bool { !phoneLayout.isEnabled && !immersive }
     let artworkURL: String?
     let title: String
     let subtitle: String
@@ -17,6 +18,8 @@ struct PlaylistHeader<Actions: View>: View {
     @Binding var filter: String
     @Binding var searchFocused: Bool
     var searchPlaceholder: String = String(localized: "在歌单中搜索")
+    var albumSongs: [Track] = []
+    var presentedSearch: Binding<Bool>? = nil
     var isLoading = false
     @ViewBuilder var actions: () -> Actions
 
@@ -37,7 +40,28 @@ struct PlaylistHeader<Actions: View>: View {
             )
         } else {
             Group {
-                if usesWideDetailHeader {
+                if immersive {
+                    VStack(spacing: Theme.Spacing.component) {
+                        PlaylistDetailHero(artworkURL: artworkURL, title: title,
+                                           subtitle: subtitle, avatarURL: avatarURL, metadataText: metadataText,
+                                           isLoading: isLoading, bottomPadding: 0, motionSongs: albumSongs, actions: actions)
+                        if let presentedSearch, presentedSearch.wrappedValue || !filter.isEmpty {
+                            HStack {
+                                PlaylistSearchBar(text: $filter, isFocused: $searchFocused, placeholder: searchPlaceholder)
+                                Button("取消") {
+                                    filter = ""
+                                    searchFocused = false
+                                    presentedSearch.wrappedValue = false
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.horizontal, phoneLayout.contentInset)
+                            .aboveHorizontalScroller()
+                            .id("immersiveSearch")
+                            .onAppear { searchFocused = true }
+                        }
+                    }
+                } else if usesWideDetailHeader {
                     IPadDetailHeader(artworkURL: artworkURL, title: title,
                                          subtitle: subtitle, avatarURL: avatarURL,
                                          metadataText: metadataText, searchText: $filter,
@@ -255,7 +279,8 @@ struct PlaylistSearchBar: View {
 /// Collection header with the author avatar and actions.
 struct PlaylistDetailHero<Actions: View>: View {
     var phoneLayout = PhonePageLayout()
-    private var usesWideDetailHeader: Bool { !phoneLayout.isEnabled }
+    @Environment(\.immersiveCollection) private var immersive
+    private var usesWideDetailHeader: Bool { !phoneLayout.isEnabled && !immersive }
     let artworkURL: String?
     let title: String
     let subtitle: String
@@ -265,6 +290,8 @@ struct PlaylistDetailHero<Actions: View>: View {
     var showsAvatar = true
     var isLoading = false
     var bottomPadding: CGFloat = Theme.Spacing.small
+    var motionSongs: [Track] = []
+    var motionArtist: ArtistMotionTarget? = nil
     @ViewBuilder var actions: () -> Actions
 
     @State private var availableWidth: CGFloat = 320
@@ -289,7 +316,52 @@ struct PlaylistDetailHero<Actions: View>: View {
         }
     }
 
+    @ViewBuilder
     private var phoneHero: some View {
+        #if os(iOS)
+        if immersive {
+            VStack(spacing: 0) {
+                Color.clear
+                    .frame(height: min(740, max(280, availableWidth * 1.08)))
+                    .overlay {
+                        ImmersiveCollectionArtwork(artworkURL: artworkURL, songs: motionSongs, artist: motionArtist)
+                    }
+                    .overlay(alignment: .bottomLeading) {
+                        VStack(alignment: .leading, spacing: 7) {
+                            Text(title).font(.largeTitle.bold()).lineLimit(2)
+                                .minimumScaleFactor(0.68).accessibilityAddTraits(.isHeader)
+                            HStack(spacing: 7) {
+                                if showsAvatar, let avatarURL {
+                                    CachedAsyncImage(url: avatarURL.resizedImageURL(88), animated: false)
+                                        .frame(width: 24, height: 24).clipShape(Circle())
+                                }
+                                Text(subtitle).font(.headline).lineLimit(1)
+                            }
+                            Text(metadataText).font(.subheadline).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
+                        }
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .shadow(color: .black.opacity(0.28), radius: 4, y: 1)
+                        .padding(.horizontal, max(phoneLayout.contentInset, 20))
+                        .padding(.bottom, 24)
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
+                        if $0 > 0 { availableWidth = $0 }
+                    }
+                actions()
+                    .padding(.top, Theme.Spacing.component)
+                    .aboveHorizontalScroller()
+            }
+            .padding(.bottom, bottomPadding)
+        } else {
+            conventionalHero
+        }
+        #else
+        conventionalHero
+        #endif
+    }
+
+    private var conventionalHero: some View {
         VStack(spacing: 0) {
             artwork
                 .shadow(color: .black.opacity(0.18), radius: 18, y: 10)
@@ -436,13 +508,15 @@ private enum PlaylistActionMetrics {
 /// Three-button action row with playlist subscription.
 struct PlaylistPrimaryActions<More: View>: View {
     var phoneLayout = PhonePageLayout()
-    private var usesWideDetailHeader: Bool { !phoneLayout.isEnabled }
+    @Environment(\.immersiveCollection) private var immersive
+    private var usesWideDetailHeader: Bool { !phoneLayout.isEnabled && !immersive }
     let isSaved: Bool
     let canSave: Bool
     let canPlay: Bool
     let isSaving: Bool
     let onToggleSaved: () -> Void
     let onPlayAll: () -> Void
+    var onShuffle: (() -> Void)? = nil
     var leadingIcon: String? = nil
     var primaryTitle: LocalizedStringKey = "播放"
     var primaryIcon: String? = "play.fill"
@@ -496,23 +570,43 @@ struct PlaylistPrimaryActions<More: View>: View {
                     }
                 }
                     .font(Theme.Typography.cardTitle)
-                    .frame(minWidth: 116, maxWidth: .infinity)
+                    .frame(minWidth: immersive ? 68 : 116, maxWidth: .infinity)
                     .frame(height: PlaylistActionMetrics.height)
                     .foregroundStyle(colorScheme == .dark ? .black : .white)
                     .background(colorScheme == .dark ? Color.white : Color.black, in: Capsule())
             }
             .disabled(!canPlay)
 
-            more()
+            if immersive, let onShuffle {
+                Button(action: onShuffle) {
+                    Label("随机播放", systemImage: "shuffle")
+                        .font(Theme.Typography.cardTitle)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.72)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: PlaylistActionMetrics.height)
+                        .compatGlass(interactive: true, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .disabled(!canPlay)
+                .accessibilityIdentifier("shuffleCollection")
+            } else {
+                more()
                 #if os(macOS)
                 .menuStyle(.button)
                 .menuIndicator(.hidden)
                 .fixedSize()
                 #endif
+            }
+        }
+        .toolbar {
+            if immersive, onShuffle != nil {
+                ToolbarItem(placement: .primaryAction) { more() }
+            }
         }
         .buttonStyle(.plain)
         .foregroundStyle(.primary)
-        .frame(maxWidth: 328)
+        .frame(maxWidth: immersive ? 510 : 328)
         .padding(.horizontal, horizontalPadding ?? (usesWideDetailHeader ? 0 : phoneLayout.contentInset))
     }
 }
@@ -583,7 +677,8 @@ struct HistorySourceMenu: View {
 
 struct MusicLibraryActionSkeleton: View {
     var phoneLayout = PhonePageLayout()
-    private var usesWideDetailHeader: Bool { !phoneLayout.isEnabled }
+    @Environment(\.immersiveCollection) private var immersive
+    private var usesWideDetailHeader: Bool { !phoneLayout.isEnabled && !immersive }
     var showsSaveButton = true
 
     var body: some View {

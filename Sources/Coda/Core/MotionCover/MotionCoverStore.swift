@@ -68,7 +68,7 @@ final class MotionCoverStore {
     /// The video for the song's album, matched and downloaded when needed.
     func video(for track: Track, format: MotionCoverMatcher.Format = .tall) async -> URL? {
         guard let album = cacheKey(for: track, format: format) else { return nil }
-        if let url = cached(for: track) {
+        if let url = cached(for: track, format: format) {
             try? FileManager.default.setAttributes([.modificationDate: now()], ofItemAtPath: url.path)
             return url
         }
@@ -119,6 +119,45 @@ final class MotionCoverStore {
         }
         save()
         return nil
+    }
+
+    func artistVideo(for target: ArtistMotionTarget) async -> URL? {
+        let key = target.identity
+        if let entry = entries[key], let file = entry.file {
+            let url = directory.appendingPathComponent(file)
+            if FileManager.default.fileExists(atPath: url.path) {
+                try? FileManager.default.setAttributes([.modificationDate: now()], ofItemAtPath: url.path)
+                return url
+            }
+        }
+        if isCurrent(entries[key]) { return nil }
+        if let failed = failures[key], now().timeIntervalSince(failed) < Self.failureLifetime { return nil }
+        let job = inflight[key] ?? Task { try await self.loadArtist(target) }
+        inflight[key] = job
+        defer { if inflight[key] == job { inflight[key] = nil } }
+        do { return try await job.value }
+        catch { if !job.isCancelled { failures[key] = now() }; return nil }
+    }
+
+    private func loadArtist(_ target: ArtistMotionTarget) async throws -> URL? {
+        let start = generation
+        let page = try await fetcher.findArtist(target)
+        guard start == generation else { return nil }
+        guard let page, let playlist = page.video, UInt64(page.id) != nil else {
+            entries[target.identity] = Entry(file: nil, matched: page != nil, checkedAt: now())
+            save()
+            return nil
+        }
+        let name = "artist-\(page.id).mp4"
+        let url = directory.appendingPathComponent(name)
+        if !FileManager.default.fileExists(atPath: url.path) {
+            try await fetcher.download(playlist, to: url)
+        }
+        guard start == generation else { return nil }
+        entries[target.identity] = Entry(file: name, matched: true, checkedAt: now())
+        trim(keeping: name)
+        save()
+        return url
     }
 
     private func isCurrent(_ entry: Entry?) -> Bool {
@@ -193,6 +232,15 @@ struct MotionCoverFetcher: Sendable {
             },
             albumPage: { id in try await page("album/\(id)") }
         ).find(track, format: format)
+    }
+
+    func findArtist(_ target: ArtistMotionTarget) async throws -> AppleArtistPage? {
+        try await ArtistMotionMatcher(
+            searchPage: { term in
+                try await page("search", query: [URLQueryItem(name: "term", value: term)])
+            },
+            artistPage: { id in try await page("artist/\(id)") }
+        ).find(target)
     }
 
     private func page(_ path: String, query: [URLQueryItem] = []) async throws -> String {

@@ -76,6 +76,9 @@ struct LibraryView: View {
                 accountHeader
                     .padding(.horizontal, phoneLayout.contentInset)
                     .padding(.top, Theme.Spacing.component)
+                #if os(iOS)
+                ContinueListeningShelf()
+                #endif
                 if !aggregate.providers.isEmpty { AggregateLibrarySections() }
                 PlayerClearanceSpacer()
             }
@@ -83,7 +86,13 @@ struct LibraryView: View {
         }
     }
 
+    @ViewBuilder
     private var accountHeader: some View {
+        #if os(iOS)
+        GlassLibraryHeader(entries: LibraryAccountEntry.enabled,
+                           onLogin: { showLogin = true },
+                           onCloud: { openPhoneShortcut(.cloud) }, extras: profileExtras)
+        #else
         LibraryAccountHeader(
             entries: LibraryAccountEntry.enabled,
             hasCloud: aggregate.hasCloud,
@@ -93,6 +102,7 @@ struct LibraryView: View {
             onDownloads: { openPhoneShortcut(.downloaded, requiresLogin: false) },
             extras: profileExtras
         )
+        #endif
     }
 
     private func openPhoneShortcut(_ destination: Destination, requiresLogin: Bool = true) {

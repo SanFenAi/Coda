@@ -65,9 +65,7 @@ struct PlaylistDetailView: View {
     @State private var playlistName = ""
     @Environment(\.dismiss) private var dismiss
     @State private var searchFocused = false
-    #if os(iOS)
     @State private var showSearch = false
-    #endif
 
     init(playlistID: Int, isLikedList: Bool = false, recommendationContext: RecommendationContext? = nil, onDeleted: (() -> Void)? = nil) {
         self.playlistID = playlistID
@@ -134,6 +132,9 @@ struct PlaylistDetailView: View {
     var body: some View {
         ScrollViewReader { proxy in
             onlineContent
+                .onChange(of: showSearch) { open in
+                    if open { DispatchQueue.main.async { proxy.scrollTo("immersiveSearch", anchor: .center) } }
+                }
                 .panelRefresh(key: "playlist:\(playlistID):\(account.libraryRevision):\(downloads.network.isKnown):\(downloads.network.connected)") {
                     await loadPlaylist(force: $0)
                 }
@@ -198,27 +199,10 @@ struct PlaylistDetailView: View {
             if let detail = displayedDetail {
                 let filteredTracks = model.loadedScope == account.offlineScope ? model.filteredTracks : []
                 let hasSearchQuery = !model.filter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                SongCollectionSplitPage {
+                SongCollectionSplitPage(immersive: true) {
                     collectionHeader(detail)
                 } content: {
                     #if os(iOS)
-                    if isSearchActive && !usesPhoneHeader {
-                        HStack(spacing: Theme.Spacing.tight) {
-                            PlaylistSearchField(text: $model.filter, isFocused: $searchFocused)
-                            Button("取消") {
-                                model.filter = ""
-                                searchFocused = false
-                                withAnimation(AppAnimation.standard) { showSearch = false }
-                            }
-                            .buttonStyle(.plain)
-                            .padding(.trailing, Theme.Spacing.small)
-                        }
-                        .frame(height: 52)
-                        .padding(.horizontal, isCompact ? 8 : Theme.Layout.contentInset - 8)
-                        .padding(.top, Theme.Spacing.small)
-                        .transition(.opacity)
-                    }
-
                     if supportsPlaylistSearch && hasSearchQuery {
                         HStack {
                             Text("找到 \(filteredTracks.count) 首匹配歌曲")
@@ -326,7 +310,7 @@ struct PlaylistDetailView: View {
             metadataText: detail.playCount > 0
                 ? String(localized: "\(detail.trackCount) 首歌曲 · \(Formatters.playCount(detail.playCount)) 次播放")
                 : String(localized: "\(detail.trackCount) 首歌曲"),
-            filter: $model.filter, searchFocused: $searchFocused
+            filter: $model.filter, searchFocused: $searchFocused, presentedSearch: $showSearch
         ) {
             detailActions(detail)
         }
@@ -340,8 +324,10 @@ struct PlaylistDetailView: View {
             isSaving: isSubscribing,
             onToggleSaved: { toggleSubscribe(detail) },
             onPlayAll: {
-                player.play(tracks: playable, source: detail.playSource,
-                            context: .playlist(id: playlistID, name: detail.name))
+                player.playCollection(playable, source: detail.playSource, context: .playlist(id: playlistID, name: detail.name), shuffled: false)
+            },
+            onShuffle: {
+                player.playCollection(playable, source: detail.playSource, context: .playlist(id: playlistID, name: detail.name), shuffled: true)
             },
             horizontalPadding: horizontalPadding
         ) {
@@ -350,6 +336,12 @@ struct PlaylistDetailView: View {
     }
     private func playlistMoreMenu(_ detail: PlaylistDetail) -> some View {
         Menu {
+            #if os(iOS)
+            Button {
+                showSearch = true
+                searchFocused = true
+            } label: { Label("在歌单中搜索", systemImage: "magnifyingglass") }
+            #endif
                 if let description = detail.description, !description.isEmpty {
                     Button { showFullDescription = true } label: {
                         Label("歌单简介", systemImage: "text.alignleft")

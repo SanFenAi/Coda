@@ -15,7 +15,12 @@ struct ListeningModeCard: View, Equatable {
         lhs.title == rhs.title && lhs.mode == rhs.mode && lhs.icon == rhs.icon && lhs.status == rhs.status
     }
 
+    #if os(iOS)
+    static let side: CGFloat = 74
+    #else
     static let side: CGFloat = 104
+    #endif
+    private var faceScale: CGFloat { scale * Self.side / 104 }
     static let cornerRadius: CGFloat = 18
 
     let title: String
@@ -36,7 +41,7 @@ struct ListeningModeCard: View, Equatable {
             face(side: side, shape: shape)
                 // Outside the flattened face: the spinner is a UIKit view,
                 // which a drawing group cannot draw.
-                .overlay(alignment: .topTrailing) { indicator.padding(13 * scale) }
+                .overlay(alignment: .topTrailing) { indicator.padding(10 * faceScale) }
                 .contentShape(shape)
         }
         #if os(macOS)
@@ -68,25 +73,25 @@ struct ListeningModeCard: View, Equatable {
                 .renderingMode(.template)
                 .resizable()
                 .scaledToFit()
-                .frame(width: 34 * scale, height: 34 * scale)
+                .frame(width: 34 * faceScale, height: 34 * faceScale)
                 .shadow(color: .black.opacity(0.18), radius: 3, y: 1)
-                .padding(11 * scale)
+                .padding(11 * faceScale)
                 .frame(width: side, height: side, alignment: .topLeading)
                 .accessibilityHidden(true)
             Text(title)
-                .font(.system(size: 14 * scale, weight: .semibold))
+                .font(.system(size: max(11 * scale, 14 * faceScale), weight: .semibold))
                 .lineLimit(2)
                 .minimumScaleFactor(0.8)
                 .multilineTextAlignment(.leading)
                 .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
-                .padding(.horizontal, 12 * scale)
-                .padding(.bottom, 11 * scale)
+                .padding(.horizontal, 12 * faceScale)
+                .padding(.bottom, 11 * faceScale)
         }
         .foregroundStyle(.white)
         .frame(width: side, height: side)
         .clipShape(shape)
         .overlay {
-            shape.strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
+            shape.strokeBorder(.white.opacity(0.2), lineWidth: 0.6)
             // Inset, so the ring also reads against a light page.
             if isCurrent {
                 RoundedRectangle(cornerRadius: Self.cornerRadius - 3, style: .continuous)

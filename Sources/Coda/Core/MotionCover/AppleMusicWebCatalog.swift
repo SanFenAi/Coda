@@ -101,6 +101,64 @@ enum AppleMusicPage {
                      squareVideo: video(header["videoArtwork"], "motionDetailSquare"))
     }
 
+    static func artistHits(_ html: String) -> [(id: String, name: String)] {
+        var seen = Set<String>()
+        return (sections(in: html) ?? []).flatMap(items).compactMap { item in
+            guard let found = descriptor(item), found.kind == "artist", UInt64(found.id) != nil,
+                  let name = item["title"] as? String ?? titles(item["titleLinks"]).first,
+                  seen.insert(found.id).inserted else { return nil }
+            return (found.id, name)
+        }
+    }
+
+    static func artistProfile(_ html: String, expectedID: String) -> AppleArtistPage? {
+        guard let sections = sections(in: html) else { return nil }
+        let headers = sections.filter {
+            let key = ($0["id"] as? String ?? "").lowercased()
+            return key.contains("artist") && (key.contains("header") || key.contains("hero"))
+        }.flatMap(items)
+        guard let header = headers.first(where: { item in
+            guard let value = descriptor(item) else { return item["title"] as? String != nil }
+            return value.kind == "artist" && value.id == expectedID
+        }), let name = header["title"] as? String ?? titles(header["titleLinks"]).first else { return nil }
+        var songs = Set<String>(), albums = Set<String>()
+        for item in sections.flatMap(items) {
+            guard let descriptor = descriptor(item),
+                  let title = item["title"] as? String ?? titles(item["titleLinks"]).first else { continue }
+            let key = RecordingMatcher.normalized(title)
+            if key.isEmpty { continue }
+            if descriptor.kind == "song" { songs.insert(key) }
+            if descriptor.kind == "album" { albums.insert(key) }
+        }
+        return AppleArtistPage(id: expectedID, name: name, songs: songs, albums: albums,
+                               video: artistVideo(header))
+    }
+
+    /// Only consider video in the artist header, never a promoted record below it.
+    private static func artistVideo(_ header: Object) -> URL? {
+        let preferred = ["motionArtistPortrait", "motionArtistFullScreen", "motionDetailTall",
+                         "motionArtistSquare", "motionDetailSquare", "motionArtistHeader"]
+        func from(_ value: Any?, depth: Int) -> URL? {
+            guard depth < 7, let object = value as? Object else { return nil }
+            for field in ["video", "hlsUrl", "url", "videoUrl"] {
+                if let raw = object[field] as? String, let url = URL(string: raw),
+                   url.scheme == "https", url.pathExtension.lowercased() == "m3u8",
+                   let host = url.host?.lowercased(),
+                   host.hasSuffix(".apple.com") || host.hasSuffix(".mzstatic.com") || host.hasSuffix(".itunes.com") {
+                    return url
+                }
+            }
+            for key in preferred + object.keys.sorted() where object[key] != nil {
+                if let video = from(object[key], depth: depth + 1) { return video }
+            }
+            return nil
+        }
+        for key in ["tallVideoArtwork", "videoArtwork", "motionArtwork", "artwork", "video"] {
+            if let video = from(header[key], depth: 0) { return video }
+        }
+        return from(header, depth: 0)
+    }
+
     private static func video(_ artwork: Any?, _ key: String) -> URL? {
         let crops = (artwork as? Object)?["dictionary"] as? Object
         guard let address = (crops?[key] as? Object)?["video"] as? String,

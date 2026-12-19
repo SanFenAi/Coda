@@ -28,14 +28,16 @@ extension EnvironmentValues {
 ///   single vertical scroll layout with the hero above the tracks.
 struct SongCollectionSplitPage<Sidebar: View, Content: View>: View {
     var phoneLayout = PhonePageLayout()
+    private let immersive: Bool
     private let callerFile: StaticString
     private let callerLine: UInt
     @ViewBuilder var sidebar: () -> Sidebar
     @ViewBuilder var content: () -> Content
 
-    init(file: StaticString = #fileID, line: UInt = #line,
+    init(immersive: Bool = false, file: StaticString = #fileID, line: UInt = #line,
          @ViewBuilder sidebar: @escaping () -> Sidebar,
          @ViewBuilder content: @escaping () -> Content) {
+        self.immersive = immersive
         self.callerFile = file
         self.callerLine = line
         self.sidebar = sidebar
@@ -54,7 +56,27 @@ struct SongCollectionSplitPage<Sidebar: View, Content: View>: View {
     }
 
     var body: some View {
-        if phoneLayout.isEnabled {
+        #if os(iOS)
+        if immersive {
+            GeometryReader { viewport in
+                let portrait = viewport.size.height > viewport.size.width
+                layout(portrait: portrait)
+                    .environment(\.immersiveCollection, portrait)
+                    .ignoresSafeArea(.container, edges: portrait ? .top : [])
+                    .toolbarBackground(portrait ? .hidden : .automatic, for: .navigationBar)
+            }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
+        } else {
+            layout(portrait: false)
+        }
+        #else
+        layout(portrait: false)
+        #endif
+    }
+
+    @ViewBuilder
+    private func layout(portrait: Bool) -> some View {
+        if portrait || phoneLayout.isEnabled {
             ScenePreservingScrollView(file: callerFile, line: callerLine) {
                 VStack(alignment: .leading, spacing: Theme.Spacing.section) {
                     sidebar()

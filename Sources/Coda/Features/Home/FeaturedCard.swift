@@ -16,6 +16,11 @@ struct FeaturedCard: View {
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             FeaturedCoverArtwork(url: coverURL, fallbackColor: provider.palette[2])
+            LinearGradient(stops: [.init(color: .clear, location: 0.52),
+                                   .init(color: .black.opacity(0.18), location: 0.78),
+                                   .init(color: .black.opacity(0.48), location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+                .allowsHitTesting(false)
             labels
         }
         .frame(width: Self.width, height: Self.height)
@@ -210,12 +215,12 @@ struct FeaturedCardPlayButton: View {
 /// frame the card moves, so the whole card is flattened into one bitmap.
 private struct FeaturedCardSurface: ViewModifier {
     private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: Theme.Radius.cover, style: .continuous)
+        RoundedRectangle(cornerRadius: 24, style: .continuous)
     }
 
     func body(content: Content) -> some View {
         content.clipShape(shape)
-            .overlay { shape.strokeBorder(.primary.opacity(0.08), lineWidth: 0.5) }
+            .overlay { shape.strokeBorder(.white.opacity(0.15), lineWidth: 0.7) }
             .drawingGroup()
     }
 }

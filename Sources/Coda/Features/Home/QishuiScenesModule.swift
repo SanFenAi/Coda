@@ -31,7 +31,11 @@ struct QishuiScenesModule: View {
 /// changes re-render only this shelf, and only when the shown scene actually
 /// changes — not on every PlayerService publish.
 private struct QishuiSceneShelf: View {
+    #if os(iOS)
+    private static let rows = 3
+    #else
     private static let rows = 4
+    #endif
     private static let spacing: CGFloat = 10
 
     let scenes: [QishuiListeningScene]
