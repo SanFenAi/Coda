@@ -84,8 +84,8 @@ struct MiniPlayerSubtitle: View {
                         let natural = measured?.text == line.text ? (measured?.width ?? 0) : 0
                         let overflow = max(0, natural - proxy.size.width)
                         if overflow > 1 {
-                            TimelineView(.animation(minimumInterval: 1.0 / 24,
-                                                    paused: phase != .active || !player.isPlaying || player.isBuffering || player.showNowPlaying)) { _ in
+                            TimelineView(.animation(paused: phase != .active || !player.isPlaying
+                                                    || player.isBuffering || player.showNowPlaying)) { _ in
                                 label.fixedSize(horizontal: true, vertical: false)
                                     .offset(x: -overflow * CGFloat(line.progress(at: cursor.playbackTime)))
                             }

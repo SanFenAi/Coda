@@ -641,6 +641,20 @@ final class FluidBackgroundNativeView: PlatformView {
     }
 
     #if os(iOS)
+    // Album changes and appearance transitions share the UI clock.
+    // Slow ambient motion alone should not keep ProMotion at its peak.
+    private var animatingChange = false
+
+    private func updateRate(_ display: CADisplayLink, initial: Bool = false) {
+        let changing = !reducedMotion && (previous != nil || abs(targetDark - dark) > 0.01)
+            && !ProcessInfo.processInfo.isLowPowerModeEnabled
+        guard initial || changing != animatingChange else { return }
+        animatingChange = changing
+        display.preferredFrameRateRange = changing
+            ? AppAnimation.interactiveFrameRate(in: window)
+            : CAFrameRateRange(minimum: 20, maximum: 30, preferred: 30)
+    }
+
     @objc private func suspendRendering() {
         link?.invalidate()
         link = nil
@@ -750,13 +764,18 @@ final class FluidBackgroundNativeView: PlatformView {
             lastTime = nil
             return
         }
-        guard link == nil else { return }
+        if let link {
+            #if os(iOS)
+            updateRate(link)
+            #endif
+            return
+        }
         #if os(macOS)
         let display = displayLink(target: target, selector: #selector(FluidBackgroundLinkTarget.step(_:)))
         display.preferredFrameRateRange = CAFrameRateRange(minimum: 20, maximum: 30, preferred: 30)
         #else
         let display = CADisplayLink(target: target, selector: #selector(FluidBackgroundLinkTarget.step(_:)))
-        display.preferredFramesPerSecond = 30
+        updateRate(display, initial: true)
         #endif
         display.add(to: .main, forMode: .common)
         link = display
@@ -766,7 +785,11 @@ final class FluidBackgroundNativeView: PlatformView {
         FrameMeter.record("动态背景", link: display)
         let now = CACurrentMediaTime()
         guard let lastTime else { self.lastTime = now; return }
+        #if os(iOS)
+        guard animatingChange || now - lastTime >= 1.0 / 32 else { return }
+        #else
         guard now - lastTime >= 1.0 / 32 else { return }
+        #endif
         let delta = min(now - lastTime, 0.1)
         self.lastTime = now
         dark += (targetDark - dark) * Float(1 - exp(-delta / 0.25))

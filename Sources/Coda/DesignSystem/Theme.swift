@@ -1,19 +1,133 @@
+import Observation
 import QuartzCore
 import SwiftUI
 
+/// Store opaque sRGB, independent of the current light/dark appearance.
+/// Absence means the original palette. Black is a valid custom choice.
+struct ThemeAccent: Equatable, Sendable {
+    private static let key = "settings.customAccentRGB"
+    let rgb: Int
+
+    init?(rgb: Int) {
+        guard (0...0xFFFFFF).contains(rgb) else { return nil }
+        self.rgb = rgb
+    }
+
+    init?(color: Color) {
+        #if os(iOS)
+        let source = UIColor(color).cgColor
+        #else
+        guard let source = NSColor(color).usingColorSpace(.sRGB)?.cgColor else { return nil }
+        #endif
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let values = source.converted(to: space, intent: .defaultIntent, options: nil)?.components,
+              values.count >= 3 else { return nil }
+        func byte(_ component: CGFloat) -> Int {
+            Int((min(1, max(0, component)) * 255).rounded())
+        }
+        self.init(rgb: (byte(values[0]) << 16) | (byte(values[1]) << 8) | byte(values[2]))
+    }
+
+    static func load(from defaults: UserDefaults = .standard) -> ThemeAccent? {
+        guard let rgb = defaults.object(forKey: key) as? Int else { return nil }
+        return ThemeAccent(rgb: rgb)
+    }
+
+    static func save(_ value: ThemeAccent?, to defaults: UserDefaults = .standard) {
+        if let value { defaults.set(value.rgb, forKey: key) }
+        else { defaults.removeObject(forKey: key) }
+    }
+
+    var components: SIMD3<Double> {
+        SIMD3(Double(rgb >> 16), Double((rgb >> 8) & 255), Double(rgb & 255)) / 255
+    }
+
+    var color: Color {
+        let c = components
+        return Color(.sRGB, red: c.x, green: c.y, blue: c.z)
+    }
+
+    // Keep a nearly white selection visible on white, and vice versa.
+    // The picker and stored value always retain the user's exact color.
+    func components(dark: Bool) -> SIMD3<Double> {
+        let c = components
+        let squared = c * c
+        let brightness = sqrt(squared.x * 0.2126 + squared.y * 0.7152 + squared.z * 0.0722)
+        if dark && brightness < 0.40 {
+            let lift = (0.40 - brightness) / (1 - brightness)
+            return c + (SIMD3<Double>(repeating: 1) - c) * lift
+        }
+        if !dark && brightness > 0.58 { return c * (0.58 / brightness) }
+        return c
+    }
+
+    var tint: Color {
+        #if os(iOS)
+        Color(uiColor: UIColor { traits in
+            let c = components(dark: traits.userInterfaceStyle == .dark)
+            return UIColor(red: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: 1)
+        })
+        #else
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let c = components(dark: appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
+            return NSColor(srgbRed: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: 1)
+        })
+        #endif
+    }
+}
+
+/// SwiftUI tracks reads in already-mounted rows, including inactive tabs.
+/// Older iOS releases receive changes through SettingsManager and .tint.
+@available(iOS 17.0, *)
+@Observable private final class LiveAccent {
+    static let shared = LiveAccent()
+    // Reuse one dynamic platform color so tint identity stays stable
+    // across navigation changes and player progress updates.
+    struct Palette {
+        let choice: ThemeAccent?
+        let tint: Color?
+
+        init(_ value: ThemeAccent?) {
+            choice = value
+            tint = value?.tint
+        }
+    }
+    var palette = Palette(ThemeAccent.load())
+}
+
 /// Design tokens: color, radius, spacing, layout metrics.
 enum Theme {
-    /// NetEase red, tuned slightly warmer for macOS.
-    static let accent = Color(red: 0.925, green: 0.286, blue: 0.286) // #EC4949
-    // Navigation and account actions share the system tint inside the
-    // iOS settings stack. Provider artwork and status colors stay independent.
-    #if os(iOS)
-    static let settingsAccent = Color(uiColor: .systemBlue)
-    #else
-    static let settingsAccent = accent
-    #endif
+    static var customAccent: ThemeAccent? {
+        get {
+            if #available(iOS 17.0, *) { return LiveAccent.shared.palette.choice }
+            return ThemeAccent.load()
+        }
+        set {
+            ThemeAccent.save(newValue)
+            if #available(iOS 17.0, *) { LiveAccent.shared.palette = .init(newValue) }
+        }
+    }
 
-    static let accentDeep = Color(red: 0.788, green: 0.161, blue: 0.161) // #C92929
+    static var customTint: Color? {
+        if #available(iOS 17.0, *) { return LiveAccent.shared.palette.tint }
+        return customAccent?.tint
+    }
+    static let defaultAccent = Color(red: 0.925, green: 0.286, blue: 0.286)
+    static var accent: Color { customTint ?? defaultAccent }
+    static var libraryAccent: Color { customTint ?? Color.accentColor }
+    static var settingsAccent: Color {
+        #if os(iOS)
+        customTint ?? Color(uiColor: .systemBlue)
+        #else
+        accent
+        #endif
+    }
+
+    static var accentDeep: Color {
+        guard let value = customAccent else { return Color(red: 0.788, green: 0.161, blue: 0.161) }
+        let c = value.components(dark: false) * 0.79
+        return Color(.sRGB, red: c.x, green: c.y, blue: c.z)
+    }
 
     /// Shared translucent surface for the iPad navigation and playback bars.
     static let barMaterial: Material = .regular
@@ -33,18 +147,20 @@ enum Theme {
             scheme == .dark ? Color(red: 0.106, green: 0.106, blue: 0.118) : .white
         }
         static func selection(_ scheme: ColorScheme) -> Color {
-            scheme == .dark ? Color(red: 0.18, green: 0.12, blue: 0.12) : Color(red: 0.99, green: 0.94, blue: 0.94)
+            if let tint = Theme.customTint { return tint.opacity(0.13) }
+            return scheme == .dark ? Color(red: 0.18, green: 0.12, blue: 0.12) : Color(red: 0.99, green: 0.94, blue: 0.94)
         }
         static func accent(_ scheme: ColorScheme) -> Color {
-            scheme == .dark ? Color(red: 1, green: 0.43, blue: 0.38) : Color(red: 0.81, green: 0.19, blue: 0.16)
+            if let tint = Theme.customTint { return tint }
+            return scheme == .dark ? Color(red: 1, green: 0.43, blue: 0.38) : Color(red: 0.81, green: 0.19, blue: 0.16)
         }
         static let cover = Color(red: 0.43, green: 0.43, blue: 0.45)
     }
 
-    static let accentGradient = LinearGradient(
-        colors: [Color(red: 0.973, green: 0.357, blue: 0.357), accentDeep],
-        startPoint: .topLeading, endPoint: .bottomTrailing
-    )
+    static var accentGradient: LinearGradient {
+        let start = customTint ?? Color(red: 0.973, green: 0.357, blue: 0.357)
+        return LinearGradient(colors: [start, accentDeep], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
 
     enum Radius {
         static let badge: CGFloat = 4
@@ -188,6 +304,22 @@ enum Theme {
 
 /// Motion tokens (mirrors kaset's `AppAnimation`).
 enum AppAnimation {
+    /// A hint for short, interactive animations. Core Animation can lower
+    /// the rate whenever the device or the active display requires it.
+    static func interactiveFrameRate(maximum: Int, lowPower: Bool) -> CAFrameRateRange {
+        guard maximum > 60, !lowPower else { return .default }
+        let peak = Float(min(120, maximum))
+        return CAFrameRateRange(minimum: 60, maximum: peak, preferred: peak)
+    }
+
+    #if os(iOS)
+    @MainActor
+    static func interactiveFrameRate(in window: UIWindow?) -> CAFrameRateRange {
+        let peak = window?.windowScene?.screen.maximumFramesPerSecond ?? UIScreen.main.maximumFramesPerSecond
+        return interactiveFrameRate(maximum: peak, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
+    }
+    #endif
+
     static let quick = Animation.easeOut(duration: 0.15)
     static let groupDuration: Double = 0.20
     static let groupSwitch = Animation.easeOut(duration: groupDuration)

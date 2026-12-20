@@ -22,7 +22,7 @@ struct PlaybackMarquee<Content: View>: View {
                     GeometryReader { proxy in
                         let distance = max(0, naturalWidth - proxy.size.width)
                         if distance > 1 && phase == .active {
-                            TimelineView(.animation(minimumInterval: 1.0 / 30)) { time in
+                            TimelineView(.animation) { time in
                                 content()
                                     .fixedSize(horizontal: true, vertical: false)
                                     .offset(x: -Self.shift(distance, elapsed: time.date.timeIntervalSince(started)))
@@ -146,8 +146,11 @@ private struct MiniPlayerInputSurface: View {
                         }
                         let action = input.action(canGoBack: !player.isFMMode)
                         #if os(iOS)
-                        if action == .open { lift?.commit() }
-                        else { lift?.cancelTracking() }
+                        if action == .open, case .first(let drag) = result {
+                            lift?.commit(drag)
+                        } else {
+                            lift?.cancelTracking()
+                        }
                         #endif
                         switch action {
                         case .open: configuration.trigger()

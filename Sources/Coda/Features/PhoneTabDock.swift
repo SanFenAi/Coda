@@ -34,9 +34,11 @@ struct PhoneDockLayout {
         return barHeight + Theme.Layout.FloatingChrome.miniPlayerHeight + Theme.Layout.FloatingChrome.barSpacing
     }
 
-    static func scrollClearance(hasTrack: Bool, editing: Bool, landscape: Bool, bottomMargin: CGFloat) -> CGFloat {
-        // The landscape bar already has its own content margin.
-        guard !landscape else { return Theme.Layout.scrollBreathingMargin }
+    static func scrollClearance(hasTrack: Bool, editing: Bool, landscape: Bool, bottomMargin: CGFloat,
+                                systemInsets: Bool = false) -> CGFloat {
+        // UIKit already insets scroll content for both the tabs and accessory.
+        // Landscape also has its own content margin.
+        guard !systemInsets, !landscape else { return Theme.Layout.scrollBreathingMargin }
         return stackHeight(hasTrack: hasTrack, editing: editing) + bottomMargin + Theme.Layout.FloatingChrome.extraPadding
     }
 
@@ -79,6 +81,7 @@ extension EnvironmentValues {
     }
 }
 
+/// Custom navigation for phones running iOS 16–25.
 /// One glass surface contracts from the primary tabs to their return icon.
 /// The other grows from a magnifier into the only portrait text field.
 struct PhoneTabDock: View {
@@ -141,7 +144,8 @@ struct PhoneTabDock: View {
                     selection = returnTab
                 } label: {
                     TabBarItemLabel(title: nil, icon: LandscapeShortcut.tab(returnTab).icon, isSelected: false)
-                        .frame(width: layout.height, height: layout.height)
+                        .frame(width: PhoneDockLayout.fieldHeight, height: PhoneDockLayout.fieldHeight)
+                        .fixedSize()
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -157,7 +161,7 @@ struct PhoneTabDock: View {
         }
         .frame(width: layout.leadingWidth, height: layout.height)
         .clipShape(Capsule())
-        .compatGlass(interactive: true, in: Capsule())
+        .compatGlass(interactive: !expanded, in: Capsule())
         .compatGlassEffectID("tabs", in: glass)
         .contentShape(Capsule())
     }
@@ -194,7 +198,7 @@ struct PhoneTabDock: View {
     private func magnifier(compact: Bool) -> some View {
         Image(systemName: "magnifyingglass")
             .font(.system(size: compact ? 17 : 23, weight: .semibold))
-            .foregroundStyle(compact ? Color.secondary : (selection == .search ? Color.blue : Color.primary))
+            .foregroundStyle(compact ? Color.secondary : (selection == .search ? Theme.settingsAccent : Color.primary))
             .matchedGeometryEffect(id: "magnifier", in: symbols, properties: .position)
             .accessibilityHidden(true)
     }
@@ -209,7 +213,7 @@ struct PhoneTabDock: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
-                .tint(.blue)
+                .tint(Theme.settingsAccent)
                 .focused(focus)
                 .onSubmit { focus.wrappedValue = false }
                 .accessibilityLabel("搜索歌曲、歌手、专辑、歌单")

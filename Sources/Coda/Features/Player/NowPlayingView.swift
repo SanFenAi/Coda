@@ -196,6 +196,7 @@ struct NowPlayingView: View {
         artworkStore.artwork
         #else
         loadedArtwork.image(for: currentArtworkURL)
+            ?? currentArtworkURL.flatMap { ImageCache.shared.cachedImage(for: $0) }
         #endif
     }
 
@@ -1679,10 +1680,48 @@ struct NowPlayingTrackMoreMenu: View {
     #if os(macOS)
     @EnvironmentObject private var settings: SettingsManager
     @State private var showsMorePopover = false
+    #else
+    @State private var showsSourcePicker = false
     #endif
 
     var body: some View {
+        #if os(iOS)
+        if #available(iOS 26.0, *) {
+            // A nested system Menu keeps its parent glass behind the submenu.
+            // Anchor one independent picker to the persistent ellipsis instead.
+            menu
+                .popover(isPresented: $showsSourcePicker) {
+                    LyricsSourceOptions(dismissPicker: { showsSourcePicker = false })
+                        .presentationCompactAdaptation(.popover)
+                }
+                .onChange(of: track.id) { _ in showsSourcePicker = false }
+        } else {
+            menu
+        }
+        #else
         menu
+        #endif
+    }
+
+    @ViewBuilder
+    private var sourceAction: some View {
+        Group {
+            #if os(iOS)
+            if #available(iOS 26.0, *) {
+                Button { showsSourcePicker = true } label: { sourceLabel }
+            } else {
+                Menu { LyricsSourceOptions() } label: { sourceLabel }
+            }
+            #else
+            Menu { LyricsSourceOptions() } label: { sourceLabel }
+            #endif
+        }
+        .disabled(player.currentTrack == nil)
+        .accessibilityIdentifier("lyricsSourceMenu")
+    }
+
+    private var sourceLabel: some View {
+        Label(player.lyricsSourceLoading ? "歌词来源（加载中…）" : "歌词来源", systemImage: "quote.bubble")
     }
 
     @ViewBuilder
@@ -1730,7 +1769,6 @@ struct NowPlayingTrackMoreMenu: View {
         }
         .menuOrder(.fixed)
         .tint(tint)
-        .preferredColorScheme(isVinyl ? nil : .dark)
         .buttonStyle(.pressable)
         .frame(width: 44, height: 44)
         .contentShape(Rectangle())
@@ -1770,7 +1808,7 @@ struct NowPlayingTrackMoreMenu: View {
             playbackControls
             Divider()
         }
-        LyricsSourceMenu()
+        sourceAction
         if showsLyricsAdjustment {
             lyricsTimingControls
         }
@@ -1823,7 +1861,7 @@ struct NowPlayingTrackMoreMenu: View {
         #endif
 
         Divider()
-        LyricsSourceMenu()
+        sourceAction
         if showsLyricsAdjustment {
             lyricsTimingControls
         }
@@ -1991,6 +2029,7 @@ struct NowPlayingScrubber: View {
     var tint: Color = .white
     var showsQualityControl = true
     var alignsWithTrackSummary = false
+    var previewOnly = false
     @EnvironmentObject private var player: PlayerService
     @ObservedObject private var clock = PlayerService.shared.clock
     @ObservedObject private var windowVisibility = MainWindowVisibility.shared
@@ -2006,7 +2045,7 @@ struct NowPlayingScrubber: View {
     @State private var qualityBadgeFrame: CGRect = .null
 
     private var updatesContinuously: Bool {
-        player.isPlaying && !player.isBuffering && !isDragging
+        !previewOnly && player.isPlaying && !player.isBuffering && !isDragging
             && windowVisibility.isVisible && scenePhase != .background
     }
 
@@ -2157,7 +2196,8 @@ struct NowPlayingScrubber: View {
 
 
 /// Shared by the iPad/iPhone detail controls and the desktop detail menu.
-private struct LyricsSourceMenu: View {
+private struct LyricsSourceOptions: View {
+    var dismissPicker: (() -> Void)? = nil
     @EnvironmentObject private var player: PlayerService
     @ObservedObject private var plugins = PluginManager.shared
 
@@ -2176,11 +2216,24 @@ private struct LyricsSourceMenu: View {
     }
 
     var body: some View {
-        Menu {
+        if let dismissPicker {
+            VStack(alignment: .leading, spacing: 0) {
+                Label("歌词来源", systemImage: "quote.bubble")
+                    .font(.headline)
+                    .padding(.vertical, 14)
+                Divider()
+                ViewThatFits(in: .vertical) {
+                    pickerRows(dismissPicker).fixedSize(horizontal: false, vertical: true)
+                    ScrollView { pickerRows(dismissPicker) }
+                }
+            }
+            .frame(width: 224)
+            .padding(.horizontal, 18)
+            .padding(.bottom, 10)
+            .accessibilityIdentifier("lyricsSourcePicker")
+        } else {
             ForEach(sources) { source in
-                Button {
-                    Task { await player.selectLyricsSource(source) }
-                } label: {
+                Button { choose(source) } label: {
                     if source == player.lyricsSource {
                         Label(source.title, systemImage: "checkmark")
                     } else {
@@ -2193,11 +2246,50 @@ private struct LyricsSourceMenu: View {
                 Divider()
                 Text(selectedSourceTitle)
             }
-        } label: {
-            Label(player.lyricsSourceLoading ? "歌词来源（加载中…）" : "歌词来源", systemImage: "quote.bubble")
         }
-        .disabled(player.currentTrack == nil)
-        .accessibilityIdentifier("lyricsSourceMenu")
+    }
+
+    private func pickerRows(_ dismiss: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(sources) { source in
+                let selected = source == player.lyricsSource
+                let unavailable = player.lyricsSourcesWithoutLyrics.contains(source)
+                Button {
+                    dismiss()
+                    choose(source)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "checkmark")
+                            .foregroundStyle(Theme.settingsAccent)
+                            .opacity(selected ? 1 : 0)
+                            .frame(width: 20)
+                            .accessibilityHidden(true)
+                        Text(source.title).multilineTextAlignment(.leading)
+                    }
+                    .foregroundStyle(unavailable ? Color.secondary : .primary)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(unavailable)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+            if !selectedSourceTitle.isEmpty {
+                Divider()
+                Text(selectedSourceTitle)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 10)
+            }
+        }
+    }
+
+    private func choose(_ source: LyricsSource) {
+        guard let trackID = player.currentTrack?.id else { return }
+        Task {
+            guard player.currentTrack?.id == trackID else { return }
+            await player.selectLyricsSource(source)
+        }
     }
 }
 

@@ -9,16 +9,20 @@ struct VinylPlayerStage<Backdrop: View, Panel: View, Footer: View, Wide: View>: 
     let scheme: ColorScheme
     let image: PlatformImage?
     let showsRecord: Bool
+    var previewOnly = false
     let close: () -> Void
     let toggle: () -> Void
-    @ViewBuilder let backdrop: () -> Backdrop
-    @ViewBuilder let panel: () -> Panel
-    @ViewBuilder let footer: () -> Footer
+    // Construct the heavy subtrees in the parent. A display-link tick
+    // changes only their masks and transforms, never their builders.
+    @ViewBuilder var backdrop: Backdrop
+    @ViewBuilder var panel: Panel
+    @ViewBuilder var footer: Footer
     @ViewBuilder let wide: () -> Wide
 
     @EnvironmentObject private var player: PlayerService
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
+    @State private var liveBackdropReady = false
 
     private var dragBottom: CGFloat? {
         layout.isPortrait && showsRecord ? layout.panel.maxY : nil
@@ -30,14 +34,22 @@ struct VinylPlayerStage<Backdrop: View, Panel: View, Footer: View, Wide: View>: 
                 card
             } else {
                 ZStack(alignment: .top) {
-                    backdrop()
+                    backdrop
                     wide()
                     handle(ink: .white)
                 }
                 .opacity(Double(motion.progress))
             }
         }
-        .onAppear { motion.artworkBottom = dragBottom }
+        .onAppear {
+            motion.artworkBottom = dragBottom
+            guard !previewOnly else { return }
+            // A lift can already be at 100% when the host is installed.
+            // Crossfade the live backdrop without replaying the entrance.
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.20)) {
+                liveBackdropReady = true
+            }
+        }
         .onChange(of: dragBottom) { motion.artworkBottom = $0 }
         .accessibilityAction(.escape) { close() }
     }
@@ -61,21 +73,23 @@ struct VinylPlayerStage<Backdrop: View, Panel: View, Footer: View, Wide: View>: 
         let p = reduceMotion ? CGFloat(1) : motion.progress
         let source = layout.source(motion.source)
         let rect = layout.card(source, progress: p)
-        let radius = min(rect.height / 2, 26 + 14 * VinylPlayerGeometry.ramp(p, from: 0, to: 0.15))
+        let radius = min(rect.height / 2, source.height / 2 + (40 - source.height / 2)
+            * VinylPlayerGeometry.ramp(p, from: 0, to: 0.15))
             * (1 - VinylPlayerGeometry.ramp(p, from: 0.93, to: 1))
         let label = layout.label(source, progress: p)
         let fullOpacity = Double(VinylPlayerGeometry.ramp(p, from: 0.63, to: 0.98))
         let summaryOpacity = Double(1 - VinylPlayerGeometry.ramp(p, from: 0.30, to: 0.74))
         let top = rect.minY
+        let summaryY = source.midY - source.minY * VinylPlayerGeometry.contentProgress(p, sourceY: source.minY)
+        let dockDistance = p * source.minY
         return ZStack(alignment: .topLeading) {
-            backdrop()
+            backdrop
                 .frame(width: layout.size.width, height: layout.size.height)
                 .overlay {
-                    // Share the small dock artwork across the window handoff.
-                    // Only fade into the live background after the finger lifts.
-                    if p < 0.90 {
-                        liftBackdrop
-                            .opacity(Double(1 - VinylPlayerGeometry.ramp(p, from: 0.60, to: 0.90)))
+                    if !liveBackdropReady || p < 0.96 {
+                        VinylLiftBackdrop(size: layout.size)
+                            .opacity(liveBackdropReady ? Double(1 - VinylPlayerGeometry.ramp(p, from: 0.62, to: 0.96)) : 1)
+                            .transition(.opacity)
                     }
                 }
                 .overlay {
@@ -89,12 +103,12 @@ struct VinylPlayerStage<Backdrop: View, Panel: View, Footer: View, Wide: View>: 
             if summaryOpacity > 0 {
                 IOSMiniPlayerBar(presentation: .transitionReplica, ink: ink)
                     .frame(width: source.width, height: source.height)
-                    .position(x: source.midX, y: top + source.height / 2)
+                    .position(x: source.midX, y: summaryY)
                     .opacity(summaryOpacity)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
-            panel()
+            panel
                 .frame(width: layout.panel.width, height: layout.panel.height)
                 .position(x: layout.panel.midX, y: layout.panel.midY)
                 .scaleEffect(showsRecord && !reduceMotion ? 0.94 : 1, anchor: .center)
@@ -104,11 +118,13 @@ struct VinylPlayerStage<Backdrop: View, Panel: View, Footer: View, Wide: View>: 
                 .allowsHitTesting(!showsRecord)
                 .accessibilityHidden(showsRecord)
             record(label: label, progress: p)
-            footer()
-                .frame(width: layout.width, height: layout.footerHeight)
-                .position(x: layout.size.width / 2, y: layout.footerTop + layout.footerHeight / 2)
-                .offset(y: top * 0.82)
-                .opacity(fullOpacity)
+            if !previewOnly || p > 0.55 {
+                footer
+                    .frame(width: layout.width, height: layout.footerHeight)
+                    .position(x: layout.size.width / 2, y: layout.footerTop + layout.footerHeight / 2)
+                    .offset(y: top * 0.82)
+                    .opacity(fullOpacity)
+            }
             handle(ink: ink)
                 .position(x: layout.size.width / 2, y: layout.top + 22 + top)
                 .opacity(fullOpacity)
@@ -119,23 +135,10 @@ struct VinylPlayerStage<Backdrop: View, Panel: View, Footer: View, Wide: View>: 
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .position(x: rect.midX, y: rect.midY)
         .frame(width: layout.size.width, height: layout.size.height)
-        .opacity(reduceMotion ? Double(motion.progress) : Double(VinylPlayerGeometry.ramp(p, from: 0, to: 0.026)))
+        .opacity(reduceMotion ? Double(motion.progress) : Double(VinylPlayerGeometry.ramp(dockDistance, from: 0, to: 17)))
         .allowsHitTesting(motion.progress >= 0.995)
         .environment(\.colorScheme, scheme)
         .accessibilityIdentifier("vinylPlayerStage")
-    }
-
-    private var liftBackdrop: some View {
-        Color(uiColor: .systemBackground)
-            .overlay {
-                CachedAsyncImage(url: player.currentTrack?.album.picUrl?.resizedImageURL(128))
-                    .frame(width: 128, height: 128)
-                    .clipped()
-                    .blur(radius: 13)
-                    .scaleEffect(max(layout.size.width, layout.size.height) / 88)
-            }
-            .clipped()
-            .accessibilityHidden(true)
     }
 
     private func record(label: CGRect, progress: CGFloat) -> some View {
@@ -150,8 +153,8 @@ struct VinylPlayerStage<Backdrop: View, Panel: View, Footer: View, Wide: View>: 
                     .frame(width: diameter, height: diameter)
                     .scaleEffect(labelScale * (VinylPlayerGeometry.labelRatio + 0.42 * ring))
                     .opacity(showsRecord ? Double(ring) : 0)
-                VinylLabel(image: image, track: player.currentTrack,
-                           turning: showsRecord && progress >= 0.999 && player.isPlaying && !player.isBuffering)
+                VinylLabel(image: image, track: player.currentTrack, progress: progress,
+                           turning: !previewOnly && showsRecord && progress >= 0.999 && player.isPlaying && !player.isBuffering)
                     .frame(width: diameter * VinylPlayerGeometry.labelRatio,
                            height: diameter * VinylPlayerGeometry.labelRatio)
                     .scaleEffect(labelScale)
@@ -166,6 +169,25 @@ struct VinylPlayerStage<Backdrop: View, Panel: View, Footer: View, Wide: View>: 
         .allowsHitTesting(showsRecord)
         .accessibilityHidden(!showsRecord)
         .position(x: label.midX, y: label.midY)
+    }
+}
+
+/// Keep the cache lookup and small blur outside the motion observer.
+private struct VinylLiftBackdrop: View {
+    let size: CGSize
+    @EnvironmentObject private var player: PlayerService
+
+    var body: some View {
+        Color(uiColor: .systemBackground)
+            .overlay {
+                CachedAsyncImage(url: player.currentTrack?.album.picUrl?.resizedImageURL(128), animated: false)
+                    .frame(width: 128, height: 128)
+                    .clipped()
+                    .blur(radius: 13)
+                    .scaleEffect(max(size.width, size.height) / 88)
+            }
+            .clipped()
+            .accessibilityHidden(true)
     }
 }
 
@@ -200,6 +222,7 @@ private struct VinylGrooves: View {
 private struct VinylLabel: View {
     let image: PlatformImage?
     let track: Track?
+    let progress: CGFloat
     let turning: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
@@ -212,22 +235,29 @@ private struct VinylLabel: View {
         accumulated + (started.map { max(0, now - $0) } ?? 0)
     }
 
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !running)) { _ in
-            let seconds = elapsed(ProcessInfo.processInfo.systemUptime)
-            Color(white: 0.35)
-                .overlay {
-                    if let image {
-                        Image(platformImage: image).resizable().scaledToFill()
-                    } else if let url = track?.album.picUrl?.resizedImageURL(128) {
-                        CachedAsyncImage(url: url)
-                    } else {
-                        Image(systemName: "music.note").font(.largeTitle).foregroundStyle(.white)
-                    }
+    private var artwork: some View {
+        Color(white: 0.35)
+            .overlay {
+                if let image {
+                    Image(platformImage: image).resizable().scaledToFill()
+                } else if let url = track?.album.picUrl?.resizedImageURL(128) {
+                    CachedAsyncImage(url: url)
+                } else {
+                    Image(systemName: "music.note").font(.largeTitle).foregroundStyle(.white)
                 }
-                .clipShape(Circle())
-                .overlay(Circle().strokeBorder(.white.opacity(0.20), lineWidth: 1))
-                .rotationEffect(.degrees(seconds.truncatingRemainder(dividingBy: 20) * 18))
+            }
+            .clipShape(Circle())
+            .overlay(Circle().strokeBorder(.white.opacity(0.20), lineWidth: 1))
+    }
+
+    var body: some View {
+        let label = artwork
+        return TimelineView(.animation(paused: !running)) { _ in
+            let seconds = elapsed(ProcessInfo.processInfo.systemUptime)
+            // Return to the dock's upright thumbnail along the shorter arc.
+            let degrees = seconds.remainder(dividingBy: 20) * 18
+            let rotation = degrees * Double(VinylPlayerGeometry.ramp(progress, from: 0.14, to: 0.94))
+            label.rotationEffect(.degrees(rotation))
         }
         .onAppear { if running { started = ProcessInfo.processInfo.systemUptime } }
         .onChange(of: running) { active in

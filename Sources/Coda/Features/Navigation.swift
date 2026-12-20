@@ -691,8 +691,11 @@ struct PlayerClearanceSpacer: View {
         guard !compactWindowLayout else { return Theme.Layout.scrollBreathingMargin }
         #if os(iOS)
         guard UIDevice.current.userInterfaceIdiom == .phone else { return Theme.Layout.scrollBreathingMargin }
+        let systemInsets: Bool
+        if #available(iOS 26.0, *) { systemInsets = true } else { systemInsets = false }
         return PhoneDockLayout.scrollClearance(hasTrack: player.hasCurrentTrack, editing: editing,
-                                               landscape: landscape, bottomMargin: PhoneDockLayout.bottomMargin)
+                                               landscape: landscape, bottomMargin: PhoneDockLayout.bottomMargin,
+                                               systemInsets: systemInsets)
         #else
         return LandscapeChromeBar.clearance + Theme.Layout.scrollBreathingMargin
         #endif

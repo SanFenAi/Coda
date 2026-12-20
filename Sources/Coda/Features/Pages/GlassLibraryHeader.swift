@@ -105,7 +105,7 @@ struct GlassLibraryHeader: View {
         }
         .frame(width: side, height: side)
         .clipShape(Circle())
-        .overlay(Circle().strokeBorder(provider == account.provider ? Color.accentColor : Color.primary.opacity(0.08),
+        .overlay(Circle().strokeBorder(provider == account.provider ? Theme.libraryAccent : Color.primary.opacity(0.08),
                                        lineWidth: provider == account.provider ? 2.6 : 0.6))
         .overlay(alignment: .bottomTrailing) {
             PlatformMark(provider: provider, size: 13)
@@ -150,7 +150,7 @@ struct ContinueListeningShelf: View {
                         HStack(spacing: 6) {
                             Label("继续播放", systemImage: "play.circle")
                                 .font(.title3.bold())
-                            Image(systemName: "chevron.right").font(.subheadline.bold()).foregroundStyle(Color.accentColor)
+                            Image(systemName: "chevron.right").font(.subheadline.bold()).foregroundStyle(Theme.libraryAccent)
                         }
                     }.buttonStyle(.plain)
                     Spacer()
@@ -228,7 +228,7 @@ struct ContinueListeningShelf: View {
         Button(action: play) {
             VStack(alignment: .leading, spacing: 8) {
                 ZStack {
-                    LinearGradient(colors: [Color.accentColor, .indigo], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    LinearGradient(colors: [Theme.libraryAccent, .indigo], startPoint: .topLeading, endPoint: .bottomTrailing)
                     Image(systemName: symbol).font(.system(size: 38, weight: .semibold)).foregroundStyle(.white)
                     if let url = pic?.resizedImageURL(512) { CachedAsyncImage(url: url, animated: false) }
                 }

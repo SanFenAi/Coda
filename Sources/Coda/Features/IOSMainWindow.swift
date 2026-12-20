@@ -1,6 +1,8 @@
 import SwiftUI
 
 #if os(iOS)
+import Combine
+
 enum IPadChrome {
     case native
     case legacy
@@ -235,6 +237,16 @@ struct IPadSplitStyle: ViewModifier {
     }
 }
 
+/// The vinyl surface remains visible underneath the system route picker.
+/// Keep its status bar visible and avoid a second app-side fade on return.
+private final class VinylPlayerHost: UIHostingController<AnyView> {
+    override var prefersStatusBarHidden: Bool { false }
+    override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .none }
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        traitCollection.userInterfaceStyle == .dark ? .lightContent : .darkContent
+    }
+}
+
 /// Before iOS 18 the player is presented by UIKit rather than `fullScreenCover`.
 /// A full-screen cover takes the page underneath out of the window once it is
 /// up, so dragging the player down showed a black window, and the page was put
@@ -268,9 +280,21 @@ private struct OverFullScreenCover<CoverContent: View>: UIViewControllerRepresen
         let binding = $isPresented
         coordinator.requestDismiss = { binding.wrappedValue = false }
         let driver = lift?.motion
+        driver?.presentationAnchor = anchor.view
         coordinator.lift = lift
         coordinator.makeContent = { AnyView(content().environment(\.vinylMotion, driver)) }
-        if let hosting = coordinator.hosting { hosting.rootView = coordinator.makeContent() }
+        // Playback, route and account changes are already observed inside the
+        // player. Don't replace the whole hosted view behind a route transition.
+        let scheme = context.environment.colorScheme
+        let phase = context.environment.scenePhase
+        let accent = Theme.customAccent
+        if let hosting = coordinator.hosting,
+           driver == nil || coordinator.scheme != scheme || coordinator.phase != phase || coordinator.accent != accent {
+            hosting.rootView = coordinator.makeContent()
+        }
+        coordinator.scheme = scheme
+        coordinator.phase = phase
+        coordinator.accent = accent
         coordinator.sync()
     }
 
@@ -283,6 +307,9 @@ private struct OverFullScreenCover<CoverContent: View>: UIViewControllerRepresen
     final class Coordinator {
         weak var anchor: UIViewController?
         var hosting: UIHostingController<AnyView>?
+        var scheme: ColorScheme?
+        var phase: ScenePhase?
+        var accent: ThemeAccent?
         var onDismiss: () -> Void = {}
         var wantsPresented: () -> Bool = { false }
         var requestDismiss: () -> Void = {}
@@ -309,7 +336,9 @@ private struct OverFullScreenCover<CoverContent: View>: UIViewControllerRepresen
             guard hosting == nil, let anchor, let window = anchor.view.window,
                   var top = window.rootViewController else { return }
             while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
-            let hosting = UIHostingController(rootView: makeContent())
+            let hosting: UIHostingController<AnyView> = lift == nil
+                ? UIHostingController(rootView: makeContent())
+                : VinylPlayerHost(rootView: makeContent())
             hosting.modalPresentationStyle = .overFullScreen
             hosting.modalPresentationCapturesStatusBarAppearance = true
             hosting.view.backgroundColor = .clear
@@ -981,7 +1010,7 @@ public struct IOSMainWindow: View {
                     .environmentObject(toasts)
                     .environmentObject(artworkStore)
                     .tint(Theme.accent)
-                    .preferredColorScheme(settings.appearance.colorScheme)
+                    .preferredColorScheme(useVinyl ? resolvedColorScheme : settings.appearance.colorScheme)
                     .environment(\.openLogin, loginRouter.action { showLogin = true })
                     .environment(\.openDestination, destinationRouter.action(openDestination))
                     // iPadOS 16 does not keep scenePhase current inside a
@@ -1084,22 +1113,31 @@ public struct IOSMainWindow: View {
         .modifier(ToastOverlay())
     }
 
-    // Keep the dock outside the tab controller's transition surface. The
-    // scroll content owns its trailing space, even inside a pushed stack.
+    @ViewBuilder
     private var tabInterface: some View {
-        Group {
-            if #available(iOS 26.0, *) {
-                phoneTabPages
-                    .contentMargins(.bottom, isPhoneLandscape ? LandscapeChromeBar.height : 0)
-            } else {
-                legacyPhonePages
-            }
-        }
-        .environment(\.phoneDockEditing, dockSearchFocused && showsDockSearch)
-        .overlay(alignment: .bottom) {
-            if !isPhoneLandscape {
-                phoneDock.padding(.bottom, PhoneDockLayout.bottomMargin)
-            }
+        if #available(iOS 26.0, *) {
+            // The system owns the selection lens, the detached search button
+            // and the return symbol. Keep them in the same TabView on pushes.
+            phoneTabPages
+                .tabBarMinimizeBehavior(.never)
+                .searchable(text: $phoneSearchText, prompt: "歌曲、歌手、专辑、歌单")
+                .searchFocused($dockSearchFocused)
+                .tint(Theme.settingsAccent)
+                .modifier(PhonePlayerAccessory(transitionNamespace: nowPlayingTransition,
+                                               landscape: isPhoneLandscape,
+                                               editing: showsDockSearch && dockSearchFocused))
+                .background(PhoneTabBarVisibility(hidden: isPhoneLandscape))
+                .onChange(of: showsDockSearch) { active in
+                    if !active { dockSearchFocused = false }
+                }
+        } else {
+            legacyPhonePages
+                .environment(\.phoneDockEditing, dockSearchFocused && showsDockSearch)
+                .overlay(alignment: .bottom) {
+                    if !isPhoneLandscape {
+                        phoneDock.padding(.bottom, PhoneDockLayout.bottomMargin)
+                    }
+                }
         }
     }
 
@@ -1109,7 +1147,7 @@ public struct IOSMainWindow: View {
 
     private var phoneDock: some View {
         PhoneTabDock(
-            selection: tabSelection,
+            selection: legacyTabSelection,
             returnTab: phoneTabs.returnTab,
             expanded: showsDockSearch,
             query: $phoneSearchText,
@@ -1137,12 +1175,20 @@ public struct IOSMainWindow: View {
             Tab("探索", systemImage: "safari", value: .explore) {
                 tabStack(.explore) { PhoneExploreView().id(account.sessionRevision) }
             }
-            Tab("音乐库", systemImage: "music.note.list", value: .library) {
+            Tab(value: .library) {
                 tabStack(.library) { LibraryView(showLogin: $showLogin) }
+            } label: {
+                Label { Text("音乐库") } icon: { Image(uiImage: LibraryStackIcon.tabBarImage) }
             }
-            Tab("搜索", systemImage: "magnifyingglass", value: .search) {
+            Tab(value: .search, role: .search) {
                 phoneSearchStack
             }
+        }
+        .contentMargins(.bottom, isPhoneLandscape ? LandscapeChromeBar.height : 0)
+        .onChange(of: phoneTabs.current) { tab in
+            // Keep the native selection binding and its interaction transaction.
+            // A fresh search starts at the charts, leaving the source path alone.
+            if tab == .search, !isPhoneLandscape, !searchPath.isEmpty { popToRoot(.search) }
         }
     }
 
@@ -1222,22 +1268,15 @@ public struct IOSMainWindow: View {
     // MARK: - Pushing pages
 
     /// Dock selection preserves the source stack when visiting search.
-    private var tabSelection: Binding<IOSTab> {
+    private var legacyTabSelection: Binding<IOSTab> {
         Binding(get: { phoneTabs.current }, set: { tab in
             guard tab != phoneTabs.current else { return }
             dockSearchFocused = false
             // The magnifier always reveals the search root. The originating
             // stack (including any pushed album or playlist) stays untouched.
             if tab == .search { popToRoot(.search) }
-            if #available(iOS 26.0, *) {
-                // Only blend the tab controller's pages. Never propagate the
-                // indicator's spring into navigation, grids or the search field.
-                if !reduceMotion { NativeTabPush.switchFromDock() }
+            slide(forward: Self.order(of: tab) > Self.order(of: phoneTabs.current)) {
                 phoneTabs.current = tab
-            } else {
-                slide(forward: Self.order(of: tab) > Self.order(of: phoneTabs.current)) {
-                    phoneTabs.current = tab
-                }
             }
         })
     }
@@ -1346,10 +1385,8 @@ public struct IOSMainWindow: View {
             content()
                 .appDestinations()
         }
-        // One dock owns both glass controls and the mini player. Keep the
-        // system tab bar hidden on every stack, including pushed pages.
-        .toolbar(.hidden, for: .tabBar)
-        // The title bar goes too; `landscapeBackButton` stands in for its back button.
+        .tint(Theme.accent)
+        // In landscape `landscapeBackButton` stands in for its back button.
         .environment(\.phoneLandscapeChrome, isPhoneLandscape)
     }
 
@@ -1386,26 +1423,121 @@ public struct IOSMainWindow: View {
     }
 }
 
-/// The native tab view (iOS 26) swaps its pages with no motion. A system push
-/// transition on the view holding the pages slides the next one in over the same
-/// time and curve as everything else, while the floating tab bar stays put.
-/// Used on iOS 26, where the native tab view holds the pages.
-@MainActor
-enum NativeTabPush {
-    /// The floating dock is a sibling of this container. A short, keyed
-    /// dissolve can be interrupted without another page sliding across it.
-    static func switchFromDock() {
-        guard let container = pageContainer() else { return }
-        let fade = CATransition()
-        fade.type = .fade
-        fade.duration = AppAnimation.groupDuration
-        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        container.layer.add(fade, forKey: "coda.tabPush")
+/// Keep a single accessory modifier on the tab view. Only changes in track
+/// availability or editing can hide it. Presenting the player must leave its
+/// source intact, including on 26.0 where the isEnabled overload isn't available.
+@available(iOS 26.0, *)
+private struct PhonePlayerAccessory: ViewModifier {
+    let transitionNamespace: Namespace.ID
+    let landscape: Bool
+    let editing: Bool
+    @State private var hasTrack = PlayerChromeState.shared.hasCurrentTrack
+
+    func body(content: Content) -> some View {
+        let visible = !landscape && PhoneDockLayout.showsPlayer(hasTrack: hasTrack, editing: editing)
+        Group {
+            if #available(iOS 26.1, *) {
+                content.tabViewBottomAccessory(isEnabled: visible) { accessory }
+            } else {
+                content.tabViewBottomAccessory {
+                    if visible { accessory }
+                }
+            }
+        }
+        .onReceive(PlayerChromeState.shared.$hasCurrentTrack.removeDuplicates()) { value in
+            if hasTrack != value { hasTrack = value }
+        }
     }
 
+    private var accessory: some View {
+        SystemPlayerBar(transitionNamespace: transitionNamespace)
+    }
+}
+
+@available(iOS 26.0, *)
+private struct SystemPlayerBar: View {
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    @Environment(\.miniPlayerLift) private var lift
+    let transitionNamespace: Namespace.ID
+
+    var body: some View {
+        let inline = NowPlayingPresentationMetrics.shouldUseInlineMiniPlayerLayout(
+            placementIsInline: placement.map { $0 == .inline }
+        )
+        // UIKit supplies the glass, contrast and shadow for this entire row.
+        IOSMiniPlayerBar(presentation: inline ? .inlineAccessory : .bottomAccessory)
+            .background(AccessoryAnchor(motion: lift?.motion))
+            .matchedTransitionSource(id: NowPlayingTransitionID.surface, in: transitionNamespace)
+    }
+
+    // An accessory has its own hosting view. Its SwiftUI global coordinates
+    // can be local to the bar, so read its live window frame when a lift starts.
+    private struct AccessoryAnchor: UIViewRepresentable {
+        let motion: VinylCoverMotion?
+
+        func makeUIView(context: Context) -> UIView {
+            let view = UIView()
+            view.isUserInteractionEnabled = false
+            return view
+        }
+
+        func updateUIView(_ view: UIView, context: Context) {
+            motion?.accessoryAnchor = view
+        }
+    }
+}
+
+/// Hide the system tabs only when the landscape controls have taken over.
+/// Per-page visibility modifiers can replace the zoom source on a push.
+@available(iOS 26.0, *)
+private struct PhoneTabBarVisibility: UIViewRepresentable {
+    let hidden: Bool
+
+    func makeUIView(context: Context) -> Probe {
+        let view = Probe()
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: Probe, context: Context) {
+        view.hiddenForLandscape = hidden
+        view.apply()
+    }
+
+    final class Probe: UIView {
+        var hiddenForLandscape = false
+        private var applied: Bool?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            applied = nil
+            apply()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            apply()
+        }
+
+        func apply() {
+            // Only intervene on rotation, never midway through a search morph.
+            guard applied != hiddenForLandscape,
+                  let tabs = NativeTabPush.tabBarController(in: window?.rootViewController) else { return }
+            applied = hiddenForLandscape
+            if tabs.isTabBarHidden != hiddenForLandscape {
+                tabs.setTabBarHidden(hiddenForLandscape, animated: false)
+            }
+        }
+    }
+}
+
+/// Only landscape shortcut and Cover Flow changes use custom page motion.
+@MainActor
+enum NativeTabPush {
     static func push(forward: Bool) {
         guard let container = pageContainer() else { return }
         let transition = CATransition()
+        transition.preferredFrameRateRange = AppAnimation.interactiveFrameRate(in: container.window)
         transition.type = .push
         transition.subtype = forward ? .fromRight : .fromLeft
         transition.duration = AppAnimation.PageSlide.duration
@@ -1462,6 +1594,7 @@ enum NativeTabPush {
             }
             CATransaction.setCompletionBlock { [picture] in picture?.removeFromSuperview() }
             let incoming = CABasicAnimation(keyPath: "transform.translation.x")
+            incoming.preferredFrameRateRange = AppAnimation.interactiveFrameRate(in: container.window)
             incoming.fromValue = side * width
             incoming.toValue = 0
             incoming.isAdditive = true
@@ -1471,6 +1604,7 @@ enum NativeTabPush {
             NativeTabPush.dropFades(in: container, depth: 4)
             if let picture {
                 let outgoing = CABasicAnimation(keyPath: "transform.translation.x")
+                outgoing.preferredFrameRateRange = incoming.preferredFrameRateRange
                 outgoing.fromValue = 0
                 outgoing.toValue = -side * width
                 outgoing.duration = duration
@@ -1536,7 +1670,7 @@ enum NativeTabPush {
         return nil
     }
 
-    private static func tabBarController(in controller: UIViewController?) -> UITabBarController? {
+    fileprivate static func tabBarController(in controller: UIViewController?) -> UITabBarController? {
         guard let controller else { return nil }
         if let tabs = controller as? UITabBarController { return tabs }
         for child in controller.children {

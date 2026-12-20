@@ -508,6 +508,7 @@ struct LiquidGlassTabBarOverlay: PlatformViewRepresentable {
     let iconSize: CGFloat
     let libraryIconSize: CGFloat
     let isDark: Bool
+    let customAccent: ThemeAccent?
 
     func makeCoordinator() -> LiquidGlassTabBarRenderer {
         LiquidGlassTabBarRenderer(engine: engine)
@@ -557,7 +558,8 @@ struct LiquidGlassTabBarOverlay: PlatformViewRepresentable {
             cellWidth: cellWidth,
             iconSize: iconSize,
             libraryIconSize: libraryIconSize,
-            isDark: isDark
+            isDark: isDark,
+            accent: customAccent?.components(dark: isDark) ?? SIMD3(0.925, 0.286, 0.286)
         )
     }
 }
@@ -814,6 +816,7 @@ final class LiquidGlassTabBarRenderer: NSObject, MTKViewDelegate {
     private var cellWidth: CGFloat = 48
     private var iconSize: CGFloat = 20
     private var libraryIconSize: CGFloat = 23
+    private var accent = SIMD3<Double>(0.925, 0.286, 0.286)
     private var isDark = false
     /// What the shader draws: 0 light, 1 dark. Eases to `isDark` so the icons
     /// cross over with the glass instead of snapping. Nil until configured.
@@ -862,9 +865,10 @@ final class LiquidGlassTabBarRenderer: NSObject, MTKViewDelegate {
         cellWidth: CGFloat,
         iconSize: CGFloat,
         libraryIconSize: CGFloat,
-        isDark: Bool
+        isDark: Bool,
+        accent: SIMD3<Double>
     ) {
-        let changed = self.icons != icons
+        let changed = self.accent != accent || self.icons != icons
             || self.barSize != barSize
             || self.innerInset != innerInset
             || self.cellWidth != cellWidth
@@ -878,6 +882,7 @@ final class LiquidGlassTabBarRenderer: NSObject, MTKViewDelegate {
         self.iconSize = iconSize
         self.libraryIconSize = libraryIconSize
         self.isDark = isDark
+        self.accent = accent
         if darkness == nil { darkness = isDark ? 1 : 0 }
         if changed {
             engine.wake()
@@ -1117,7 +1122,7 @@ final class LiquidGlassTabBarRenderer: NSObject, MTKViewDelegate {
             v4(lensC.x, lensC.y, pw * 0.5, ph * 0.5),
             v4(lf * CGFloat(presence), 1 + 0.30 * lf, max(0, 1 - lf) * CGFloat(presence), CGFloat(engine.sel.x)),
             v4(CGFloat(presence), 0, 0, 0),
-            v4(0.925, 0.286, 0.286, 1), // Theme.accent (#EC4949)
+            SIMD4(Float(accent.x), Float(accent.y), Float(accent.z), 1),
         ]
 
         guard let drawable = view.currentDrawable,

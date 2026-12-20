@@ -9,6 +9,7 @@ struct VinylPlayerControls<Volume: View>: View {
     let showsLyrics: Bool
     let showsQueue: Bool
     let showsComments: Bool
+    var previewOnly = false
     let onToggle: () -> Void
     let onQueue: () -> Void
     let onComments: () -> Void
@@ -30,7 +31,7 @@ struct VinylPlayerControls<Volume: View>: View {
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.19), value: showsRecord)
             metadata.frame(height: 56)
             NowPlayingScrubber(showsRemainingTime: true, rowHeight: 48, trackHeight: 6,
-                               tint: ink, showsQualityControl: true)
+                               tint: ink, showsQualityControl: true, previewOnly: previewOnly)
             transport
             if layout.showsVolume {
                 volume().frame(height: layout.volumeHeight)
@@ -63,10 +64,19 @@ struct VinylPlayerControls<Volume: View>: View {
                 // On some platforms the heart already opens the playlist picker.
                 let needsCollect = provider.supportsFavoriteChanges && provider.supports(.playlistTrackAddition)
                 heart(track)
-                NowPlayingTrackMoreMenu(track: track, tint: ink, compactButtonSize: 32,
-                                        onAddToPlaylist: needsCollect ? onCollect : nil,
-                                        onOpenDestination: onOpen, isVinyl: true)
-                    .background(Circle().fill(ink.opacity(0.09)).frame(width: 32, height: 32))
+                Group {
+                    if previewOnly {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 16.5, weight: .semibold))
+                            .foregroundStyle(ink)
+                            .frame(width: 44, height: 44)
+                    } else {
+                        NowPlayingTrackMoreMenu(track: track, tint: ink, compactButtonSize: 32,
+                                                onAddToPlaylist: needsCollect ? onCollect : nil,
+                                                onOpenDestination: onOpen, isVinyl: true)
+                    }
+                }
+                .background(Circle().fill(ink.opacity(0.09)).frame(width: 32, height: 32))
             }
         }
     }
@@ -83,7 +93,7 @@ struct VinylPlayerControls<Volume: View>: View {
         } label: {
             Image(systemName: liked ? "heart.fill" : "heart")
                 .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(liked ? Color.red : ink)
+                .foregroundStyle(liked ? (Theme.customTint ?? Color.red) : ink)
                 .frame(width: 32, height: 32)
                 .background(Circle().fill(ink.opacity(0.09)))
                 .frame(width: 44, height: 44)
@@ -139,9 +149,18 @@ struct VinylPlayerControls<Volume: View>: View {
             .accessibilityValue(showsComments ? "已展开" : "已收起")
             .accessibilityIdentifier("vinylCommentsToggle")
             .frame(maxWidth: .infinity)
-            CurrentPlaybackDeviceButton(showsName: false, tint: ink, iconSize: 21, controlWidth: 52,
-                                        iconHorizontalOffset: 0, usesAirPlaySymbol: true)
-                .frame(maxWidth: .infinity)
+            Group {
+                if previewOnly {
+                    Image(systemName: "airplayaudio")
+                        .font(.system(size: 21, weight: .medium))
+                        .foregroundStyle(ink)
+                        .frame(width: 52, height: 44)
+                } else {
+                    CurrentPlaybackDeviceButton(showsName: false, tint: ink, iconSize: 21, controlWidth: 52,
+                                                iconHorizontalOffset: 0, usesAirPlaySymbol: true)
+                }
+            }
+            .frame(maxWidth: .infinity)
         }
         .padding(.horizontal, layout.width * 0.09)
         .overlay(alignment: .top) { Rectangle().fill(ink.opacity(0.07)).frame(height: 0.5) }

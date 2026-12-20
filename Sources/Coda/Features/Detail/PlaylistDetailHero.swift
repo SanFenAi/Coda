@@ -601,7 +601,21 @@ struct PlaylistPrimaryActions<More: View>: View {
         }
         .toolbar {
             if immersive, onShuffle != nil {
-                ToolbarItem(placement: .primaryAction) { more() }
+                ToolbarItem(placement: .primaryAction) {
+                    #if os(iOS)
+                    if #available(iOS 26.0, *) {
+                        // The navigation bar supplies the same glass and hit
+                        // area as its back button. Only send it the symbol.
+                        more()
+                            .environment(\.collectionToolbarSymbol, true)
+                            .buttonStyle(.automatic)
+                    } else {
+                        more()
+                    }
+                    #else
+                    more()
+                    #endif
+                }
             }
         }
         .buttonStyle(.plain)
@@ -611,10 +625,31 @@ struct PlaylistPrimaryActions<More: View>: View {
     }
 }
 
+private struct CollectionToolbarSymbolKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private extension EnvironmentValues {
+    var collectionToolbarSymbol: Bool {
+        get { self[CollectionToolbarSymbolKey.self] }
+        set { self[CollectionToolbarSymbolKey.self] = newValue }
+    }
+}
+
 struct PlaylistMoreLabel: View {
     var icon = "ellipsis"
+    @Environment(\.collectionToolbarSymbol) private var inToolbar
 
     var body: some View {
+        if inToolbar {
+            Image(systemName: icon)
+                .contentShape(Circle())
+        } else {
+            standaloneLabel
+        }
+    }
+
+    private var standaloneLabel: some View {
         Image(systemName: icon)
             .font(.title2.weight(.semibold))
             .frame(width: PlaylistActionMetrics.height, height: PlaylistActionMetrics.height)

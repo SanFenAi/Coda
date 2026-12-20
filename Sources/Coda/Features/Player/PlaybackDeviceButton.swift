@@ -1,8 +1,6 @@
+import AVFoundation
 import AVKit
 import Combine
-#if os(iOS)
-import MediaPlayer
-#endif
 import SwiftUI
 
 #if os(iOS)
@@ -46,8 +44,7 @@ struct CurrentPlaybackDeviceButton: View {
         .accessibilityHidden(true)
         .overlay {
             #if targetEnvironment(simulator)
-            // The simulator exposes MPMediaControls, but its remote route UI
-            // can fail to launch and never invoke the dismissal handler.
+            // The simulator does not have the phone’s output devices.
             Button {
                 showsSimulatorRouteNotice = true
             } label: {
@@ -62,7 +59,7 @@ struct CurrentPlaybackDeviceButton: View {
                 Text("当前为 iOS 模拟器，声音通过 Mac 输出。请在 Mac 的声音设置中切换输出设备；AirPlay 和蓝牙设备选择需在 iPhone 或 iPad 真机上使用。")
             }
             #else
-            AnchoredAirPlayPicker(accessibilityName: "隔空播放，当前设备：\(deviceName)")
+            PlaybackRoutePicker(accessibilityName: "隔空播放，当前设备：\(deviceName)")
             #endif
         }
         .onAppear(perform: updateDeviceName)
@@ -113,107 +110,30 @@ struct CurrentPlaybackDeviceButton: View {
     }
 }
 
-/// The iPad Music-style presentation uses a private MediaPlayer entry point.
-/// Keep it isolated and capability-checked; the public picker remains available
-/// when that entry point is absent. This path is not App Store safe.
-private struct AnchoredAirPlayPicker: UIViewRepresentable {
+/// Give the system picker the touch directly. Its view stays mounted between
+/// presentations, even as playback progress and the device name change.
+/// The SwiftUI label underneath supplies the current device icon and text.
+private struct PlaybackRoutePicker: UIViewRepresentable {
     let accessibilityName: String
 
-    final class PickerView: UIView {
-        let button = UIButton(type: .custom)
-        let anchor = UIView()
-        let fallback = AVRoutePickerView()
-
-        override init(frame: CGRect) {
-            super.init(frame: frame)
-            overrideUserInterfaceStyle = .dark
-            anchor.isUserInteractionEnabled = false
-            fallback.tintColor = .clear
-            fallback.activeTintColor = .clear
-            fallback.prioritizesVideoDevices = false
-            fallback.isUserInteractionEnabled = false
-            fallback.accessibilityElementsHidden = true
-            addSubview(fallback)
-            addSubview(anchor)
-            addSubview(button)
-            button.accessibilityIdentifier = "iPadAirPlayButton"
-            button.accessibilityValue = "已收起"
-        }
-
-        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            fallback.frame = bounds
-            button.frame = bounds
-            // Point at the icon rather than the centre of the device-name label.
-            anchor.frame = CGRect(x: 0, y: 0, width: min(44, bounds.width), height: bounds.height)
-        }
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let picker = AVRoutePickerView()
+        picker.prioritizesVideoDevices = false
+        picker.tintColor = .clear
+        picker.activeTintColor = .clear
+        picker.accessibilityIdentifier = "iPadAirPlayButton"
+        picker.accessibilityLabel = accessibilityName
+        return picker
     }
 
-    final class Coordinator: NSObject, AVRoutePickerViewDelegate {
-        private var controls: NSObject?
-        weak var picker: PickerView?
-
-        @objc func showPicker(_ sender: UIButton) {
-            guard controls == nil, let picker, picker.window != nil else { return }
-            guard let controlsType = NSClassFromString("MPMediaControls") as? NSObject.Type else {
-                showFallback(in: picker)
-                return
-            }
-            let controls = controlsType.init()
-            let selectors = ["setSourceView:", "setPreferredWidth:", "setDismissHandler:", "present", "dismiss"]
-            guard selectors.allSatisfy({ controls.responds(to: NSSelectorFromString($0)) }) else {
-                showFallback(in: picker)
-                return
-            }
-            picker.layoutIfNeeded()
-            controls.setValue(picker.anchor, forKey: "sourceView")
-            controls.setValue(294.0, forKey: "preferredWidth")
-            let dismiss: @convention(block) () -> Void = { [weak self] in
-                DispatchQueue.main.async {
-                    self?.controls = nil
-                    self?.picker?.button.accessibilityValue = "已收起"
-                }
-            }
-            controls.setValue(dismiss, forKey: "dismissHandler")
-            self.controls = controls
-            controls.perform(NSSelectorFromString("present"))
-            picker.button.accessibilityValue = "已展开"
-        }
-
-        private func showFallback(in picker: PickerView) {
-            picker.fallback.subviews.compactMap { $0 as? UIButton }.first?
-                .sendActions(for: .touchUpInside)
-        }
-
-        func routePickerViewWillBeginPresentingRoutes(_ routePickerView: AVRoutePickerView) {
-            picker?.button.accessibilityValue = "已展开"
-        }
-
-        func routePickerViewDidEndPresentingRoutes(_ routePickerView: AVRoutePickerView) {
-            picker?.button.accessibilityValue = "已收起"
-        }
-
-        func dismiss() {
-            controls?.perform(NSSelectorFromString("dismiss"))
-            controls = nil
-        }
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: AVRoutePickerView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: CGSize(width: 44, height: 44))
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
-    func makeUIView(context: Context) -> PickerView {
-        let view = PickerView()
-        context.coordinator.picker = view
-        view.fallback.delegate = context.coordinator
-        view.button.addTarget(context.coordinator, action: #selector(Coordinator.showPicker(_:)), for: .touchUpInside)
-        return view
-    }
-    func updateUIView(_ view: PickerView, context: Context) {
-        view.button.accessibilityLabel = accessibilityName
-    }
-    static func dismantleUIView(_ view: PickerView, coordinator: Coordinator) {
-        coordinator.dismiss()
+    func updateUIView(_ picker: AVRoutePickerView, context: Context) {
+        if picker.accessibilityLabel != accessibilityName {
+            picker.accessibilityLabel = accessibilityName
+        }
     }
 }
 

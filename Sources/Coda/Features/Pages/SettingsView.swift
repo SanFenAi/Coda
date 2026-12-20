@@ -222,6 +222,7 @@ private struct GeneralSettingsPage: View {
         SettingsPageForm {
             Section("外观") {
                 themePicker
+                accentPicker
             }
             Section {
                 Toggle("动态封面", isOn: $settings.motionCoverEnabled)
@@ -242,7 +243,10 @@ private struct GeneralSettingsPage: View {
         .settingsPageTitle("外观")
         #else
         SettingsPageForm {
-            Section { themePicker }
+            Section {
+                themePicker
+                accentPicker
+            }
             Section {
                 toggle("播放页常亮", detail: "停留在播放页时屏幕不会自动锁定", isOn: $settings.keepNowPlayingAwake)
                 toggle("允许与其他应用同时播放", detail: "锁屏、控制中心与车载将不显示播放的歌曲", isOn: $settings.mixWithOtherApps)
@@ -266,6 +270,35 @@ private struct GeneralSettingsPage: View {
         }
         .settingsPageTitle("通用")
         #endif
+    }
+
+    @ViewBuilder
+    private var accentPicker: some View {
+        ColorPicker(selection: Binding(
+            get: { settings.customAccent?.color ?? Theme.settingsAccent },
+            set: { color in
+                guard let selection = ThemeAccent(color: color), selection != settings.customAccent else { return }
+                settings.customAccent = selection
+            }
+        ), supportsOpacity: false) {
+            HStack {
+                Text("主题颜色").foregroundStyle(.primary)
+                Spacer()
+                if let custom = settings.customAccent {
+                    Text(verbatim: String(format: "#%06X", UInt32(custom.rgb)))
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("自定义").foregroundStyle(.secondary)
+                }
+            }
+        }
+        .accessibilityLabel("自定义主题颜色")
+        .accessibilityIdentifier("customThemeColor")
+        if settings.customAccent != nil {
+            Button("恢复默认主题色") { settings.customAccent = nil }
+                .accessibilityIdentifier("resetThemeColor")
+        }
     }
 
     private var themePicker: some View {

@@ -157,7 +157,7 @@ struct GlassTabBar: View {
 
     private func itemLabel(_ item: GlassTabBar.Item, highlighted: Bool) -> some View {
         TabBarItemLabel(title: Text(item.title), icon: item.icon, isSelected: highlighted,
-                        selectionTint: insidePhoneDock ? .blue : Theme.accent)
+                        selectionTint: insidePhoneDock ? Theme.settingsAccent : Theme.accent)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: highlighted)
     }
 
@@ -684,7 +684,8 @@ private struct LandscapeShortcutMetalOverlay: View {
                     cellWidth: cellWidth,
                     iconSize: metrics.iconSize,
                     libraryIconSize: metrics.libraryIconSize,
-                    isDark: (glassScheme ?? colorScheme) == .dark
+                    isDark: (glassScheme ?? colorScheme) == .dark,
+                    customAccent: Theme.customAccent
                 )
                 .frame(
                     width: barWidth + LiquidGlassTabBarOverlay.bleedX * 2,

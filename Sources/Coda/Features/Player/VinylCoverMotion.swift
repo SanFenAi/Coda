@@ -21,32 +21,60 @@ final class VinylCoverMotion: NSObject, ObservableObject, UIGestureRecognizerDel
     private(set) var source: CGRect?
     var artworkBottom: CGFloat?
     private weak var surface: UIView?
+    weak var accessoryAnchor: UIView?
+    weak var presentationAnchor: UIView?
+
+    private var accessoryFrame: CGRect? {
+        guard let view = accessoryAnchor, let window = view.window,
+              window.bounds.height > window.bounds.width else { return nil }
+        let rect = view.convert(view.bounds, to: window)
+        return VinylPlayerGeometry.validBar(rect, in: window.bounds.size) ? rect : nil
+    }
+
+    /// If the accessory has just been reparented, its local Y may be only
+    /// a few points. Use the hosting window for the entire drag in that case.
+    func barFrame(at start: CGPoint? = nil) -> CGRect? {
+        if let accessoryFrame { return accessoryFrame }
+        let window = surface?.window ?? presentationAnchor?.window ?? accessoryAnchor?.window
+        let hit = start.map { CGRect(origin: $0, size: CGSize(width: 1, height: 1)) }
+        let bounds = window?.bounds ?? surface?.bounds ?? .zero
+        let reported = NowPlayingZoomSource.source(within: hit ?? bounds)?.frame
+        guard let window, bounds.height > bounds.width else { return reported }
+        let insets = window.safeAreaInsets
+        return VinylPlayerGeometry(size: bounds.size, top: insets.top, bottom: insets.bottom,
+                                   showsVolume: false).source(reported)
+    }
+
     private weak var recognizer: UIPanGestureRecognizer?
     private var requestDismiss: (() -> Void)?
     private var displayLink: CADisplayLink?
     private var startTime: CFTimeInterval?
-    private var lastTime: CFTimeInterval?
+    private var initialSlope: CGFloat = 0
     private var duration: CFTimeInterval = 0
     private var from: CGFloat = 0
     private var to: CGFloat = 1
     private var endAction: (() -> Void)?
     private var closing = false
+    private var closingFromPull = false
     private var dragging = false
     private var initial: CGFloat = 1
+    private var pullTravel: CGFloat = 1
     private var releaseSpeed: CGFloat = 0
 
     var canPreview: Bool { surface == nil }
 
-    func preview(at fraction: CGFloat, source: CGRect?) {
+    func preview(at fraction: CGFloat, source: CGRect?, velocityY: CGFloat) {
         displayLink?.invalidate()
         displayLink = nil
         endAction = nil
         self.source = source
-        progress = VinylPlayerGeometry.clamp(fraction)
+        releaseSpeed = velocityY
+        let next = VinylPlayerGeometry.clamp(fraction)
+        if next != progress { progress = next }
     }
 
     func returnToBar(completion: @escaping () -> Void) {
-        settle(at: 0, duration: 0.24, completion: completion)
+        settle(at: 0, velocityY: releaseSpeed, completion: completion)
     }
 
     func open(surface: UIView, continuingLift: Bool, requestDismiss: @escaping () -> Void,
@@ -54,8 +82,8 @@ final class VinylCoverMotion: NSObject, ObservableObject, UIGestureRecognizerDel
         self.surface = surface
         self.requestDismiss = requestDismiss
         closing = false
-        releaseSpeed = 0
         if !continuingLift {
+            releaseSpeed = 0
             progress = 0
             updateSource()
         } else if source == nil {
@@ -67,16 +95,18 @@ final class VinylCoverMotion: NSObject, ObservableObject, UIGestureRecognizerDel
         surface.addGestureRecognizer(pan)
         recognizer = pan
         surface.alpha = 1
-        settle(at: 1, duration: 0.48 - 0.20 * Double(progress), completion: completion)
+        settle(at: 1, velocityY: releaseSpeed, completion: completion)
+        releaseSpeed = 0
     }
 
     func close(completion: @escaping () -> Void) {
         closing = true
         recognizer?.isEnabled = false
-        updateSource()
-        let travel = Double(progress) * 0.40
-        let speed = max(1, Double(releaseSpeed) / 1500)
-        settle(at: 0, duration: max(0.12, travel / speed), completion: completion)
+        // A pull has already fixed its destination at gesture begin. A
+        // programmatic close needs a fresh frame after rotation or search.
+        if !closingFromPull { updateSource() }
+        closingFromPull = false
+        settle(at: 0, velocityY: releaseSpeed, completion: completion)
     }
 
     func invalidate() {
@@ -88,37 +118,52 @@ final class VinylCoverMotion: NSObject, ObservableObject, UIGestureRecognizerDel
         requestDismiss = nil
         artworkBottom = nil
         dragging = false
+        closingFromPull = false
+        releaseSpeed = 0
     }
 
     private func updateSource() {
-        guard let surface else { return }
-        source = NowPlayingZoomSource.source(within: surface.window?.bounds ?? surface.bounds)?.frame
+        source = barFrame()
     }
 
-    private func settle(at target: CGFloat, duration: Double, completion: (() -> Void)? = nil) {
+    private func settle(at target: CGFloat, velocityY: CGFloat, completion: (() -> Void)? = nil) {
         displayLink?.invalidate()
+        displayLink = nil
+        endAction = nil
         from = progress
         to = target
-        self.duration = UIAccessibility.isReduceMotionEnabled ? 0.16 : duration
-        // Start at the first frame UIKit can actually present. Laying out
-        // lyrics and decoding the cover can delay that frame substantially.
+        let remaining = abs(to - from)
+        guard remaining > 0.0005 else {
+            if progress != target { progress = target }
+            completion?()
+            return
+        }
+
+        let travel = max(1, source?.minY ?? ((surface?.bounds.height ?? 840) - 140))
+        let speed = max(0, target > from ? -velocityY : velocityY)
+        let distance = remaining * travel
+        let base = (target > from ? 0.42 : 0.38) * sqrt(Double(remaining))
+        let reduced = UIAccessibility.isReduceMotionEnabled
+        duration = reduced ? 0.15 : max(0.065, min(base, Double(2 * distance / max(1, speed))))
+        initialSlope = reduced ? 0 : speed * CGFloat(duration) / distance
         startTime = nil
-        lastTime = nil
         endAction = completion
+
         let link = CADisplayLink(target: self, selector: #selector(step(_:)))
-        link.add(to: .main, forMode: .common)
+        let window = surface?.window ?? presentationAnchor?.window ?? accessoryAnchor?.window
+        if !reduced { link.preferredFrameRateRange = AppAnimation.interactiveFrameRate(in: window) }
         displayLink = link
+        link.add(to: .main, forMode: .common)
     }
 
     @objc private func step(_ link: CADisplayLink) {
         guard link === displayLink else { return }
-        let now = link.timestamp
-        var start = startTime ?? now
-        if let lastTime { start += max(0, now - lastTime - 1.0 / 24) }
+        // Use the actual presentation clock, including variable refresh
+        // rates. Skip elapsed frames instead of stretching out the tail.
+        let start = startTime ?? link.timestamp
         startTime = start
-        lastTime = now
-        let t = VinylPlayerGeometry.clamp(CGFloat((now - start) / duration))
-        let eased = to == 1 ? t * (2 - t) : 1 - (1 - t) * (1 - t) * (1 - t)
+        let t = VinylPlayerGeometry.clamp(CGFloat((link.targetTimestamp - start) / duration))
+        let eased = VinylPlayerGeometry.settleFraction(t, initialSlope: initialSlope)
         progress = t == 1 ? to : from + (to - from) * eased
         if t == 1 {
             link.invalidate()
@@ -130,7 +175,7 @@ final class VinylCoverMotion: NSObject, ObservableObject, UIGestureRecognizerDel
     }
 
     func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
-        guard !closing, let pan = gesture as? UIPanGestureRecognizer, let surface else { return false }
+        guard !closing, !closingFromPull, let pan = gesture as? UIPanGestureRecognizer, let surface else { return false }
         let y = pan.location(in: surface).y - pan.translation(in: surface).y
         let portrait = surface.bounds.height >= surface.bounds.width
         return VinylPlayerGeometry.acceptsPull(startY: y, handleBottom: surface.safeAreaInsets.top + 44,
@@ -147,6 +192,11 @@ final class VinylCoverMotion: NSObject, ObservableObject, UIGestureRecognizerDel
             displayLink?.invalidate()
             displayLink = nil
             initial = progress
+            let start = pan.location(in: surface).y - pan.translation(in: surface).y
+            pullTravel = VinylPlayerGeometry.pullTravel(
+                startY: start, barY: source?.minY ?? (surface.bounds.height - 140),
+                viewport: surface.bounds.height, bottom: surface.safeAreaInsets.bottom
+            )
             dragging = true
             // Interrupting the entrance releases the coordinator's transition guard.
             let action = endAction
@@ -154,17 +204,19 @@ final class VinylCoverMotion: NSObject, ObservableObject, UIGestureRecognizerDel
             action?()
             fallthrough
         case .changed:
-            let height = max(1, source?.minY ?? (surface.bounds.height - 140))
-            progress = VinylPlayerGeometry.clamp(initial - dy / height)
+            let next = VinylPlayerGeometry.clamp(initial - dy / pullTravel)
+            if next != progress { progress = next }
         case .ended, .cancelled, .failed:
             guard dragging else { return }
             dragging = false
             let velocity = pan.velocity(in: surface).y
+            let cardSpeed = velocity * (source?.minY ?? pullTravel) / pullTravel
             if pan.state == .ended && VinylPlayerGeometry.shouldClose(distance: dy, speed: velocity) {
-                releaseSpeed = velocity
+                closingFromPull = true
+                releaseSpeed = cardSpeed
                 requestDismiss?()
             } else {
-                settle(at: 1, duration: 0.32)
+                settle(at: 1, velocityY: cardSpeed)
             }
         default:
             break

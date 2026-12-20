@@ -1,4 +1,5 @@
 import Foundation
+import QuartzCore
 import Testing
 @testable import CodaCore
 
@@ -33,6 +34,26 @@ struct GlassPlayerTests {
         #expect(abs(end.midY - layout.disc.midY) < 0.01)
         #expect(abs(end.width / layout.disc.width - 0.58) < 0.001)
         #expect(layout.source(CGRect(x: 0, y: 800, width: 950, height: 52)) == layout.source(nil))
+    }
+
+    @Test func vinylUsesWindowCoordinatesAfterSearchOrRotation() {
+        let phone = CGSize(width: 440, height: 956)
+        let layout = VinylPlayerGeometry(size: phone, top: 62, bottom: 34, showsVolume: false)
+        for y: CGFloat in [788, 805, 823] {
+            let bar = CGRect(x: 18, y: y, width: 404, height: 54)
+            #expect(VinylPlayerGeometry.validBar(bar, in: phone))
+            #expect(layout.card(layout.source(bar), progress: 0) == bar)
+            let progress = VinylPlayerGeometry.liftProgress(
+                translation: CGSize(width: 0, height: -100), sourceY: bar.minY
+            )
+            #expect(abs(layout.card(bar, progress: progress).minY - (y - 100)) < 0.01)
+        }
+        for frame in [CGRect.zero, CGRect(x: 0, y: 0, width: 404, height: 52),
+                      CGRect(x: 18, y: 930, width: 404, height: 52),
+                      CGRect(x: 0, y: 368, width: 915, height: 52)] {
+            #expect(!VinylPlayerGeometry.validBar(frame, in: phone))
+            #expect(layout.source(frame) == layout.source(nil))
+        }
     }
 
     @Test func vinylReservesControlsAndNeverClipsTheTravelingLabel() {
@@ -99,8 +120,82 @@ struct GlassPlayerTests {
         let card = layout.card(bar, progress: lift(4, -110))
         #expect(abs(card.minY - (bar.minY - 110)) < 0.01)
         #expect(lift(0, -900) > lift(0, -500))
-        #expect(lift(0, -5000) <= 0.60)
+        #expect(abs(lift(0, -bar.minY * 0.75) - 0.75) < 0.001)
+        #expect(lift(0, -bar.minY * 0.97) == 1)
+        #expect(lift(0, -5000) == 1)
+        #expect(layout.card(bar, progress: lift(2, -bar.minY)) == CGRect(origin: .zero, size: layout.size))
         #expect(VinylPlayerGeometry.liftProgress(translation: CGSize(width: 0, height: -110), sourceY: 0) == 0)
+    }
+
+    @Test func fullLiftIsContinuousAndReleaseNeverOvershoots() {
+        for height: CGFloat in [440, 539, 650, 701, 806, 850] {
+            var previous: CGFloat = 0
+            for step in 0...200 {
+                let fraction = CGFloat(step) / 200
+                let p = VinylPlayerGeometry.liftProgress(
+                    translation: CGSize(width: 0, height: -height * fraction), sourceY: height
+                )
+                #expect(p >= previous - 0.0001 && p <= 1)
+                if step >= 8 { #expect(p - previous < 0.011) }
+                previous = p
+            }
+            #expect(previous == 1)
+            let last = VinylPlayerGeometry.contentProgress(8 / height, sourceY: height)
+            #expect(last * height < 1)
+        }
+
+        for slope: CGFloat in [-2, 0, 0.5, 2, 3, 12] {
+            var previous: CGFloat = 0
+            for step in 0...120 {
+                let t = CGFloat(step) / 120
+                let p = VinylPlayerGeometry.settleFraction(t, initialSlope: slope)
+                #expect(p >= previous && p <= 1)
+                if step == 120 { #expect(1 - previous < 0.0003) }
+                previous = p
+            }
+            #expect(previous == 1)
+        }
+    }
+
+    @Test func dragFromDiscCanReachBarWithinOneScreen() {
+        for start: CGFloat in [84, 240, 360, 610] {
+            let distance = VinylPlayerGeometry.pullTravel(startY: start, barY: 800, viewport: 956, bottom: 34)
+            #expect(distance > 0 && distance <= 800)
+            #expect(start + distance <= 922)
+            if start == 84 { #expect(distance == 800) }
+        }
+    }
+
+    @Test func highRefreshHonorsTheScreenAndLowPowerMode() {
+        let pro = AppAnimation.interactiveFrameRate(maximum: 120, lowPower: false)
+        #expect(pro.minimum == 60 && pro.maximum == 120)
+        #expect(AppAnimation.interactiveFrameRate(maximum: 90, lowPower: false).maximum == 90)
+        #expect(AppAnimation.interactiveFrameRate(maximum: 144, lowPower: false).maximum == 120)
+        #expect(AppAnimation.interactiveFrameRate(maximum: 60, lowPower: false).maximum == CAFrameRateRange.default.maximum)
+        #expect(AppAnimation.interactiveFrameRate(maximum: 120, lowPower: true).maximum == CAFrameRateRange.default.maximum)
+    }
+
+    @Test @MainActor func themeChoicePersistsIndependentlyOfAppearance() throws {
+        let name = "Coda.AccentTests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set("dark", forKey: "settings.appearance")
+        #expect(ThemeAccent.load(from: defaults) == nil)
+        #expect(ThemeAccent(rgb: -1) == nil)
+        #expect(ThemeAccent(rgb: 0x1000000) == nil)
+        for rgb in [0, 0xFFFFFF, 0x007AFF, 0x62D9BD, 0xAE42ED] {
+            let choice = try #require(ThemeAccent(rgb: rgb))
+            ThemeAccent.save(choice, to: defaults)
+            #expect(ThemeAccent.load(from: defaults) == choice)
+            #expect(ThemeAccent(color: choice.color)?.rgb == rgb)
+            let light = choice.components(dark: false)
+            let dark = choice.components(dark: true)
+            #expect(light.x <= 1 && light.y <= 1 && light.z <= 1)
+            #expect(dark.x >= 0 && dark.y >= 0 && dark.z >= 0)
+        }
+        ThemeAccent.save(nil, to: defaults)
+        #expect(ThemeAccent.load(from: defaults) == nil)
+        #expect(defaults.string(forKey: "settings.appearance") == "dark")
     }
 
     @Test func lyricJumpRejectsReplacedRowsAndRespectsTimingCorrection() {
@@ -203,6 +298,20 @@ struct GlassPlayerTests {
             #expect(!PhoneDockLayout.showsPlayer(hasTrack: true, editing: true))
             #expect(PhoneDockLayout.scrollClearance(hasTrack: true, editing: false,
                                                      landscape: true, bottomMargin: margin) == 8)
+        }
+    }
+
+    @Test func systemTabsNeverReserveTheAccessoryTwice() {
+        for track in [false, true] {
+            for editing in [false, true] {
+                for landscape in [false, true] {
+                    let gap = PhoneDockLayout.scrollClearance(
+                        hasTrack: track, editing: editing, landscape: landscape,
+                        bottomMargin: 0, systemInsets: true
+                    )
+                    #expect(gap == Theme.Layout.scrollBreathingMargin)
+                }
+            }
         }
     }
 

@@ -383,6 +383,7 @@ struct SearchPageContent: View {
     @EnvironmentObject private var account: AccountStore
     @Binding private var searchText: String
     @State private var searchKeywords: [String] = []
+    @State private var displayedKeywordKey: String?
     @FocusState private var searchFocused: Bool
     @Binding private var focusRequested: Bool
     #if os(iOS)
@@ -420,14 +421,23 @@ struct SearchPageContent: View {
         .appTabRootNavigationTitle(pageTitle)
         .onChange(of: mode.searchProviders) { session.platformsChanged(to: $0) }
         .task(id: "\(MusicProviderContext.shared.current.rawValue):keywords:\(searchText)") {
-            searchKeywords = []
             let provider = MusicProviderContext.shared.current
             let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard provider.supports(.searchSuggestions) else { return }
+            let key = "\(provider.rawValue):\(keyword)"
+            // Returning from another tab refreshes in place. Clearing these
+            // chips first used to flash an empty row during the search morph.
+            guard provider.supports(.searchSuggestions) else {
+                displayedKeywordKey = nil
+                searchKeywords = []
+                return
+            }
+            if displayedKeywordKey != key { searchKeywords = [] }
             do {
                 try await Task.sleep(for: .milliseconds(250))
                 let items = try await SearchKeywords.load(provider: provider, keyword: keyword)
-                guard !Task.isCancelled, keyword == searchText.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+                guard !Task.isCancelled, provider == MusicProviderContext.shared.current,
+                      keyword == searchText.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+                displayedKeywordKey = key
                 searchKeywords = Array(items.filter { $0 != keyword }.prefix(8))
             } catch { }
         }

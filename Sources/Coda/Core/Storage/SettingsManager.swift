@@ -411,6 +411,13 @@ final class SettingsManager: ObservableObject {
     }
 
 
+    /// Like appearance, the accent is local to this device.
+    @Published var customAccent = Theme.customAccent {
+        didSet {
+            if oldValue != customAccent { Theme.customAccent = customAccent }
+        }
+    }
+
     @Published var showLyricsTranslation: Bool {
         didSet { RunLog.setting("歌词翻译", oldValue, showLyricsTranslation); UserDefaults.standard.set(showLyricsTranslation, forKey: Keys.showTranslation) }
     }
