@@ -6,13 +6,14 @@ struct NowPlayingTrackDestinationLinks: View {
     let font: Font
     let color: Color
     let onOpenDestination: (Destination) -> Void
+    var includesAlbum = false
 
     private var artists: [ArtistRef] {
         track.artists.filter { $0.id != 0 && !$0.name.isEmpty }
     }
 
     var body: some View {
-        PlaybackMarquee(identity: track.artistNames) {
+        PlaybackMarquee(identity: track.artistNames + (includesAlbum ? track.album.name : "")) {
             artistLinks
         }
     }
@@ -37,7 +38,18 @@ struct NowPlayingTrackDestinationLinks: View {
                     .accessibilityLabel("打开歌手：\(artist.name)")
                 }
             }
-
+            if includesAlbum, !track.album.name.isEmpty {
+                Text(" · ")
+                if track.album.id != 0 {
+                    Button { onOpenDestination(.album(track.album.id)) } label: {
+                        Text(track.album.name).padding(.vertical, 3).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("打开专辑：\(track.album.name)")
+                } else {
+                    Text(track.album.name)
+                }
+            }
         }
         .font(font)
         .foregroundStyle(color)

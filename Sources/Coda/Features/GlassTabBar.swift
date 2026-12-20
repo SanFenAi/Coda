@@ -249,6 +249,7 @@ struct IOSMiniPlayerBar: View {
         case inlineAccessory
         case legacyOverlay
         case compactOverlay
+        case transitionReplica
 
         var isInline: Bool { self == .inlineAccessory || self == .compactOverlay }
         var drawsBackground: Bool { self == .legacyOverlay || self == .compactOverlay }
@@ -322,6 +323,8 @@ struct IOSMiniPlayerBar: View {
                 )
                 .clipShape(Circle())
                 .overlay(Circle().strokeBorder(.white.opacity(0.27), lineWidth: 0.8))
+                // A single moving label owns the cover during the vinyl transition.
+                .opacity(presentation == .transitionReplica ? 0 : 1)
 
             VStack(alignment: .leading, spacing: 1) {
                 PlaybackMarqueeText(player.currentTrack?.name ?? String(localized: "未在播放"))

@@ -3,6 +3,67 @@ import Testing
 @testable import CodaCore
 
 struct GlassPlayerTests {
+    @Test func vinylMotionStartsAtTheRealBarAndEndsAtTheDiscCenter() {
+        let layout = VinylPlayerGeometry(size: CGSize(width: 440, height: 956), top: 62, bottom: 34, showsVolume: false)
+        let bar = CGRect(x: 12, y: 800, width: 416, height: 52)
+        #expect(layout.source(bar) == bar)
+        #expect(layout.card(bar, progress: -0.25) == bar)
+        #expect(layout.label(bar, progress: 0) == CGRect(x: 24, y: 806, width: 40, height: 40))
+        #expect(layout.card(bar, progress: 1.25) == CGRect(origin: .zero, size: layout.size))
+        let end = layout.label(bar, progress: 1)
+        #expect(abs(end.midX - layout.disc.midX) < 0.01)
+        #expect(abs(end.midY - layout.disc.midY) < 0.01)
+        #expect(abs(end.width / layout.disc.width - 0.58) < 0.001)
+        #expect(layout.source(CGRect(x: 0, y: 800, width: 950, height: 52)) == layout.source(nil))
+    }
+
+    @Test func vinylReservesControlsAndNeverClipsTheTravelingLabel() {
+        let phones: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [
+            (320, 568, 20, 0), (375, 667, 20, 0), (375, 812, 44, 34),
+            (393, 852, 59, 34), (430, 932, 59, 34), (440, 956, 62, 34)
+        ]
+        for (width, height, top, bottom) in phones {
+            for volume in [false, true] {
+                let layout = VinylPlayerGeometry(size: CGSize(width: width, height: height), top: top,
+                                                 bottom: bottom, showsVolume: volume)
+                #expect(layout.volumeHeight == (volume ? 40 : 0))
+                #expect(layout.disc.minY >= top + 44)
+                #expect(layout.disc.maxY < layout.footerTop)
+                #expect(layout.footerTop + layout.footerHeight == height - bottom - 4)
+                let bar = layout.source(nil)
+                var previous = layout.label(bar, progress: 0)
+                for step in 0...100 {
+                    let t = CGFloat(step) / 100
+                    let card = layout.card(bar, progress: t)
+                    let label = layout.label(bar, progress: t)
+                    #expect(card.insetBy(dx: -0.01, dy: -0.01).contains(label))
+                    #expect(label.midY <= previous.midY + 0.01)
+                    #expect(label.width >= previous.width - 0.01)
+                    previous = label
+                }
+            }
+        }
+    }
+
+    @Test func vinylPullLeavesTheLyricsScrubberAndSidewaysSwipesAlone() {
+        func accepts(_ y: CGFloat, _ xSpeed: CGFloat, _ ySpeed: CGFloat, onDisc: Bool) -> Bool {
+            VinylPlayerGeometry.acceptsPull(startY: y, handleBottom: 106, artworkBottom: onDisc ? 640 : nil,
+                                           velocity: CGPoint(x: xSpeed, y: ySpeed))
+        }
+        #expect(accepts(90, 1, 45, onDisc: false))
+        #expect(accepts(320, 30, 380, onDisc: true))
+        #expect(!accepts(320, 30, 380, onDisc: false))
+        #expect(!accepts(320, 400, 80, onDisc: true))
+        #expect(!accepts(320, 300, 340, onDisc: true))
+        #expect(!accepts(745, 12, 420, onDisc: true))
+        #expect(!accepts(85, 0, -150, onDisc: false))
+        #expect(!VinylPlayerGeometry.shouldClose(distance: 4, speed: 1500))
+        #expect(!VinylPlayerGeometry.shouldClose(distance: 78, speed: 80))
+        #expect(!VinylPlayerGeometry.shouldClose(distance: 210, speed: -720))
+        #expect(VinylPlayerGeometry.shouldClose(distance: 44, speed: 800))
+        #expect(VinylPlayerGeometry.shouldClose(distance: 122, speed: 0))
+    }
+
     @Test func mobileVolumeIsHiddenWithoutLeavingAGap() {
         let defaultEnabled = NowPlayingControlMetrics.mobileVolumeDefault
         #expect(!defaultEnabled)

@@ -4,7 +4,10 @@ struct SleepTimerMenu: View {
     @ObservedObject private var player: PlayerService
     @ObservedObject private var sleepTimer: SleepTimer
 
-    init(player: PlayerService) {
+    private let vinylInk: Color?
+
+    init(player: PlayerService, vinylInk: Color? = nil) {
+        self.vinylInk = vinylInk
         _player = ObservedObject(wrappedValue: player)
         _sleepTimer = ObservedObject(wrappedValue: player.sleepTimer)
     }
@@ -38,7 +41,16 @@ struct SleepTimerMenu: View {
                 }
             }
         } label: {
-            Label(menuTitle, systemImage: sleepTimer.state.isActive ? "timer.circle.fill" : "timer")
+            if let vinylInk {
+                Image(systemName: sleepTimer.state.isActive ? "moon.zzz.fill" : "moon.zzz")
+                    .font(.system(size: 21, weight: .medium))
+                    .foregroundStyle(vinylInk)
+                    .frame(width: 52, height: 44)
+                    .contentShape(Rectangle())
+                    .accessibilityLabel(Text(verbatim: menuTitle))
+            } else {
+                Label(menuTitle, systemImage: sleepTimer.state.isActive ? "timer.circle.fill" : "timer")
+            }
         }
         .disabled(!player.hasCurrentTrack && !sleepTimer.state.isActive)
     }

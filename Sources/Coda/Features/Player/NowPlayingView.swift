@@ -50,6 +50,8 @@ struct NowPlayingView: View {
     private var showNowPlayingVolume = NowPlayingControlMetrics.mobileVolumeDefault
     #endif
     #if os(iOS)
+    @Environment(\.vinylMotion) private var vinylMotion
+    @State private var vinylShowsLyrics = false
     @Environment(\.dismissNowPlayingAction) private var dismissNowPlayingAction
     @Environment(\.dismissNowPlayingThenAction) private var dismissNowPlayingThenAction
     #endif
@@ -91,16 +93,18 @@ struct NowPlayingView: View {
                 #if os(iOS)
                 NowPlayingTouchShield()
                     .ignoresSafeArea()
-                #endif
-                backdrop(size: geo.size)
-
-                #if os(iOS)
-                if usesPortraitLayout(size: geo.size) {
-                    portraitLayout(size: geo.size)
+                if let vinylMotion {
+                    vinylPlayer(in: geo, motion: vinylMotion)
                 } else {
-                    regularLayout(size: geo.size)
+                    backdrop(size: geo.size)
+                    if usesPortraitLayout(size: geo.size) {
+                        portraitLayout(size: geo.size)
+                    } else {
+                        regularLayout(size: geo.size)
+                    }
                 }
                 #else
+                backdrop(size: geo.size)
                 if geo.size.width < WindowLayout.singleColumnPlayerWidth {
                     compactLayout(size: geo.size)
                 } else {
@@ -124,7 +128,8 @@ struct NowPlayingView: View {
         // The iPad player is an overlay. A preferredColorScheme would escape
         // to the app window, then flip the browsing page when this view exits.
         .environment(\.colorScheme, .dark)
-        .preferredColorScheme(UIDevice.current.userInterfaceIdiom == .pad ? nil : .dark)
+        .preferredColorScheme(UIDevice.current.userInterfaceIdiom == .pad ? nil :
+                              (vinylMotion == nil ? .dark : backgroundColorScheme))
         #else
         .environment(\.colorScheme, .dark)
         #endif
@@ -367,14 +372,100 @@ struct NowPlayingView: View {
     }
 
     #if os(iOS)
-    /// Shared vertical composition for iPad portrait and iPhone. The viewport
-    /// reuses the landscape panels while the controls keep their own space.
+    /// Convert the safe content rect to the window coordinates of the mini player.
+    private func vinylPlayer(in geo: GeometryProxy, motion: VinylCoverMotion) -> some View {
+        let insets = geo.safeAreaInsets
+        let portrait = usesPortraitLayout(size: geo.size)
+        let size = portrait ? CGSize(width: geo.size.width, height: geo.size.height + insets.top + insets.bottom) : geo.size
+        let layout = VinylPlayerGeometry(size: size, top: insets.top, bottom: insets.bottom,
+                                         showsVolume: showNowPlayingVolume)
+        let ink: Color = backgroundColorScheme == .light ? .black : .white
+        let primary = iPadPanel == .lyrics && playlistTrack == nil
+        let record = primary && !vinylShowsLyrics
+        return VinylPlayerStage(motion: motion, layout: layout, scheme: backgroundColorScheme,
+                                image: artworkImage, showsRecord: record,
+                                close: close, toggle: toggleVinylLyrics) {
+            backdrop(size: geo.size)
+        } panel: {
+            vinylPanel(primary: primary, ink: ink)
+        } footer: {
+            VinylPlayerControls(layout: layout, ink: ink, showsRecord: record,
+                                showsLyrics: primary && vinylShowsLyrics,
+                                showsQueue: iPadPanel == .queue && playlistTrack == nil,
+                                onToggle: toggleVinylLyrics, onQueue: toggleVinylQueue,
+                                onComments: toggleVinylComments, onCollect: togglePlaylistPanel,
+                                onOpen: openTrackDestination) {
+                volumeControl(rowHeight: 32, trackHeight: 5)
+            }
+        } wide: {
+            regularLayout(size: geo.size)
+        }
+        .position(x: geo.size.width / 2, y: portrait ? size.height / 2 - insets.top : geo.size.height / 2)
+    }
+
+    @ViewBuilder
+    private func vinylPanel(primary: Bool, ink: Color) -> some View {
+        if primary {
+            if let lyrics = player.lyrics, !lyrics.isEmpty {
+                AppleMusicLyricsColumn(lyrics: lyrics, vinylInk: ink)
+                    .id(player.currentTrack?.id)
+                    .environment(\.nowPlayingLyricsPresented, vinylShowsLyrics)
+                    .environment(\.nowPlayingFlushPanelEdges, true)
+            } else {
+                lyricsColumn
+                    .padding(18)
+                    .background(.black.opacity(0.44), in: RoundedRectangle(cornerRadius: 28))
+            }
+        } else {
+            VStack(spacing: 0) {
+                HStack {
+                    Spacer()
+                    Button {
+                        playlistTrack = nil
+                        iPadPanel = .lyrics
+                    } label: {
+                        Image(systemName: "xmark.circle.fill").font(.title2)
+                            .frame(width: 44, height: 44).contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("关闭面板")
+                }
+                playbackContentPanel(page: currentContentPage, animated: !reducePlayerMotion)
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
+            .foregroundStyle(.white)
+            .environment(\.colorScheme, .dark)
+            .background(.black.opacity(0.71), in: RoundedRectangle(cornerRadius: 26))
+            .clipShape(RoundedRectangle(cornerRadius: 26))
+        }
+    }
+
+    private func toggleVinylLyrics() {
+        vinylShowsLyrics = iPadPanel == .lyrics && playlistTrack == nil ? !vinylShowsLyrics : true
+        playlistTrack = nil
+        iPadPanel = .lyrics
+    }
+
+    private func toggleVinylQueue() {
+        iPadPanel = iPadPanel == .queue && playlistTrack == nil ? .lyrics : .queue
+        playlistTrack = nil
+    }
+
+    private func toggleVinylComments() {
+        if let track = player.currentTrack, iPadComments?.trackID != track.id {
+            iPadComments = SongCommentsStore(track: track)
+        }
+        iPadPanel = iPadPanel == .comments && playlistTrack == nil ? .lyrics : .comments
+        playlistTrack = nil
+    }
+
     private func portraitLayout(size: CGSize) -> some View {
         portraitControlsAutoHide(portraitLayoutContent(size: size), showsArtwork: portraitShowsArtwork)
     }
 
     private var portraitShowsArtwork: Bool {
-        !showsSingleColumnLyrics && iPadPanel == .lyrics && playlistTrack == nil
+        !(vinylMotion == nil ? showsSingleColumnLyrics : vinylShowsLyrics) && iPadPanel == .lyrics && playlistTrack == nil
     }
 
     /// The playback controls float over the lyrics and fade out after 3s of
@@ -1377,6 +1468,7 @@ struct LyricMainText: View {
     let weight: Font.Weight
     let verbatim: Bool
     var inactiveOpacity: Double = 0.45
+    var vinylInk: Color? = nil
 
     var body: some View {
         let words = line.words ?? []
@@ -1388,13 +1480,13 @@ struct LyricMainText: View {
         // it while it fades out would flash the unsung words.
         LyricText(
             line: line, size: size, weight: weight,
-            color: .white.opacity(isActive && !wordTimed ? 1 : (verbatim ? min(inactiveOpacity, 0.25) : inactiveOpacity)),
-            coreTextLayout: wordTimed
+            color: vinylInk ?? .white.opacity(isActive && !wordTimed ? 1 : (verbatim ? min(inactiveOpacity, 0.25) : inactiveOpacity)),
+            alignment: vinylInk == nil ? .left : .center, coreTextLayout: wordTimed
         )
         .opacity(karaoke ? 0 : 1)
         .overlay(alignment: .topLeading) {
             if karaoke {
-                ActiveKaraokeLyricText(line: line, words: words, size: size, weight: weight)
+                ActiveKaraokeLyricText(line: line, words: words, size: size, weight: weight, vinylInk: vinylInk)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -1427,6 +1519,7 @@ private struct ActiveKaraokeLyricText: View {
     let words: [LyricWord]
     let size: CGFloat
     let weight: Font.Weight
+    let vinylInk: Color?
     @EnvironmentObject private var player: PlayerService
     @ObservedObject private var cursor = PlayerService.shared.lyricsCursor
     @ObservedObject private var windowVisibility = MainWindowVisibility.shared
@@ -1451,6 +1544,7 @@ private struct ActiveKaraokeLyricText: View {
         // playback tick or re-lays out LazyVStack during a karaoke wipe.
         KaraokeLyricLine(
             line: line, words: words, size: size, weight: weight,
+            color: vinylInk ?? .white, alignment: vinylInk == nil ? .left : .center,
             revision: cursor.seekRevision,
             playing: lyricsPresented && player.isPlaying && windowVisibility.isVisible && allowsAnimation
         )
@@ -1572,6 +1666,7 @@ struct NowPlayingTrackMoreMenu: View {
     var compactButtonSize: CGFloat? = nil
     var onAddToPlaylist: (() -> Void)? = nil
     var onOpenDestination: ((Destination) -> Void)? = nil
+    var onVinylComments: (() -> Void)? = nil
     @EnvironmentObject private var account: AccountStore
     @ObservedObject private var mode = AggregateMode.shared
 
@@ -1628,8 +1723,8 @@ struct NowPlayingTrackMoreMenu: View {
             moreButtonLabel
         }
         .menuOrder(.fixed)
-        .tint(.white)
-        .preferredColorScheme(.dark)
+        .tint(tint)
+        .preferredColorScheme(onVinylComments == nil ? .dark : nil)
         .buttonStyle(.pressable)
         .frame(width: 44, height: 44)
         .contentShape(Rectangle())
@@ -1660,6 +1755,12 @@ struct NowPlayingTrackMoreMenu: View {
 
     @ViewBuilder
     private var portraitMenuContents: some View {
+        #if os(iOS)
+        if let onVinylComments {
+            VinylMenuItems(comments: onVinylComments, collect: onAddToPlaylist)
+            Divider()
+        }
+        #endif
         if showsPlaybackControls {
             playbackControls
             Divider()

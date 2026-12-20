@@ -247,6 +247,7 @@ struct IPadSplitStyle: ViewModifier {
 private struct OverFullScreenCover<CoverContent: View>: UIViewControllerRepresentable {
     @Binding var isPresented: Bool
     var onDismiss: () -> Void
+    var vinyl = false
     @ViewBuilder var content: () -> CoverContent
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -266,8 +267,10 @@ private struct OverFullScreenCover<CoverContent: View>: UIViewControllerRepresen
         coordinator.wantsPresented = { isPresented }
         let binding = $isPresented
         coordinator.requestDismiss = { binding.wrappedValue = false }
-        coordinator.makeContent = { AnyView(content()) }
-        if let hosting = coordinator.hosting { hosting.rootView = AnyView(content()) }
+        let driver = vinyl ? coordinator.vinylMotion : nil
+        coordinator.useVinyl = vinyl
+        coordinator.makeContent = { AnyView(content().environment(\.vinylMotion, driver)) }
+        if let hosting = coordinator.hosting { hosting.rootView = coordinator.makeContent() }
         coordinator.sync()
     }
 
@@ -284,6 +287,8 @@ private struct OverFullScreenCover<CoverContent: View>: UIViewControllerRepresen
         var wantsPresented: () -> Bool = { false }
         var requestDismiss: () -> Void = {}
         var makeContent: () -> AnyView = { AnyView(EmptyView()) }
+        let vinylMotion = VinylCoverMotion()
+        var useVinyl = false
         private var motion: CoverZoomMotion?
         private var isTransitioning = false
         private var syncScheduled = false
@@ -313,16 +318,20 @@ private struct OverFullScreenCover<CoverContent: View>: UIViewControllerRepresen
             // never shows the player at full size.
             hosting.view.alpha = 0
             self.hosting = hosting
-            let motion = CoverZoomMotion(surface: hosting.view) { [weak self] in
-                self?.requestDismiss()
+            let dismiss: () -> Void = { [weak self] in self?.requestDismiss() }
+            let ready: () -> Void = { [weak self] in
+                self?.isTransitioning = false
+                self?.sync()
             }
-            self.motion = motion
             isTransitioning = true
-            top.present(hosting, animated: false) { [weak self] in
-                motion.open { [weak self] in
-                    self?.isTransitioning = false
-                    self?.sync()
+            if useVinyl {
+                top.present(hosting, animated: false) { [weak self] in
+                    self?.vinylMotion.open(surface: hosting.view, requestDismiss: dismiss, completion: ready)
                 }
+            } else {
+                let motion = CoverZoomMotion(surface: hosting.view, requestDismiss: dismiss)
+                self.motion = motion
+                top.present(hosting, animated: false) { motion.open(completion: ready) }
             }
         }
 
@@ -338,11 +347,14 @@ private struct OverFullScreenCover<CoverContent: View>: UIViewControllerRepresen
                     self?.finishDismissal()
                 }
             }
-            if let motion { motion.close(completion: unmount) } else { unmount() }
+            if let motion { motion.close(completion: unmount) }
+            else if useVinyl { vinylMotion.close(completion: unmount) }
+            else { unmount() }
         }
 
         private func finishDismissal() {
             motion?.invalidate()
+            vinylMotion.invalidate()
             motion = nil
             hosting = nil
             isTransitioning = false
@@ -822,6 +834,9 @@ public struct IOSMainWindow: View {
         settings.appearance.colorScheme ?? systemColorScheme
     }
 
+    @AppStorage(VinylPlayerGeometry.preferenceKey) private var vinylEnabled = true
+    private var useVinyl: Bool { UIDevice.current.userInterfaceIdiom == .phone && vinylEnabled }
+
     @State private var phoneTabs = PhoneTabSelection()
     /// The tab the iOS 16–25 tab stack is moved to. Only the push animates; the pages
     /// themselves change at once, so nothing inside them drifts.
@@ -912,7 +927,9 @@ public struct IOSMainWindow: View {
 
     @ViewBuilder
     private var presentationRoot: some View {
-        if #available(iOS 18.0, *) {
+        if useVinyl {
+            coverNowPlayingRoot
+        } else if #available(iOS 18.0, *) {
             zoomNowPlayingRoot
         } else {
             coverNowPlayingRoot
@@ -943,13 +960,11 @@ public struct IOSMainWindow: View {
         }
     }
 
-    /// iOS 16–17 present the player over the full screen through UIKit, so the
-    /// system owns sizing, safe areas and rotation while the page stays in
-    /// place underneath. The system zoom transition is iOS 18+, so the cover
-    /// zooms out of the mini player and closes by handle drag on its own.
+    /// The vinyl card and legacy zoom leave the current page in the window
+    /// so an interactive dismissal can uncover it without a second snapshot.
     private var coverNowPlayingRoot: some View {
         appContent
-            .modifier(PlayerChromeCover(style: .overFullScreen, onDismiss: finishPlayerDismissal) { isPresented in
+            .modifier(PlayerChromeCover(style: .overFullScreen(vinyl: useVinyl), onDismiss: finishPlayerDismissal) { isPresented in
                 systemNowPlayingPresentation(isPresented: isPresented)
                     .transaction { transaction in
                         guard CoverRotation.isActive else { return }
@@ -1055,7 +1070,7 @@ public struct IOSMainWindow: View {
     ) -> some View {
         IOSNowPlayingPresentation(
             isPresented: isPresented,
-            showsDismissIndicator: showsDismissIndicator,
+            showsDismissIndicator: showsDismissIndicator && !useVinyl,
             deferDismissCompletion: { pendingPlayerDestination = $0 }
         ) {
             NowPlayingView(onOpenDestination: openPlayerDestination, backgroundColorScheme: resolvedColorScheme)
@@ -1533,7 +1548,7 @@ private struct PlayerChromeGate<Gated: ViewModifier>: ViewModifier {
 /// The player's cover, bound to `PlayerChromeState` here so presenting and
 /// dismissing it re-renders only this modifier, not the window.
 private struct PlayerChromeCover<Cover: View>: ViewModifier {
-    enum Style { case fullScreen, overFullScreen }
+    enum Style { case fullScreen, overFullScreen(vinyl: Bool) }
 
     @ObservedObject private var chrome = PlayerChromeState.shared
     let style: Style
@@ -1547,9 +1562,9 @@ private struct PlayerChromeCover<Cover: View>: ViewModifier {
             content.fullScreenCover(isPresented: $chrome.showNowPlaying, onDismiss: onDismiss) {
                 cover($chrome.showNowPlaying)
             }
-        case .overFullScreen:
+        case .overFullScreen(let vinyl):
             content.background(
-                OverFullScreenCover(isPresented: $chrome.showNowPlaying, onDismiss: onDismiss) {
+                OverFullScreenCover(isPresented: $chrome.showNowPlaying, onDismiss: onDismiss, vinyl: vinyl) {
                     cover($chrome.showNowPlaying)
                 }
             )
@@ -1632,6 +1647,7 @@ extension View {
             matchedTransitionSource(id: NowPlayingTransitionID.surface, in: namespace) {
                 $0.clipShape(RoundedRectangle(cornerRadius: radius, style: phone ? .circular : .continuous))
             }
+            .modifier(NowPlayingZoomSourceReporter(cornerRadius: radius))
         } else {
             // Pre-18 the cover zooms out of the mini player by hand (see
             // CoverZoomMotion), so it needs the mini player's frame.

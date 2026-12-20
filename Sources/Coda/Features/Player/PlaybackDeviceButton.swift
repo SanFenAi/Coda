@@ -15,6 +15,7 @@ struct CurrentPlaybackDeviceButton: View {
     var controlWidth: CGFloat = 44
     var controlHeight: CGFloat = 44
     var iconHorizontalOffset: CGFloat? = nil
+    var usesAirPlaySymbol = false
     @State private var deviceName = ""
     @State private var deviceSymbol = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
     #if targetEnvironment(simulator)
@@ -27,7 +28,7 @@ struct CurrentPlaybackDeviceButton: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: deviceSymbol)
+            Image(systemName: usesAirPlaySymbol ? "airplayaudio" : deviceSymbol)
                 .frame(width: min(24, controlWidth))
                 .font(.system(size: iconSize, weight: .medium))
                 // Balance visible gaps beside the wider transport glyphs unless overridden.

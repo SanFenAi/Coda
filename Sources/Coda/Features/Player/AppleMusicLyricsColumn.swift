@@ -47,6 +47,7 @@ extension EnvironmentValues {
 /// view still owns browsing, hit testing and accessibility.
 struct AppleMusicLyricsColumn: View {
     let lyrics: ParsedLyrics
+    var vinylInk: Color? = nil
 
     /// Only tap-to-seek needs the player. Observing it would re-run this body
     /// (and diff every row) on unrelated updates such as volume or buffering.
@@ -110,7 +111,8 @@ struct AppleMusicLyricsColumn: View {
 
     private func primaryFontSize(width: CGFloat) -> CGFloat {
         // Whole points: a live resize must not retypeset every row each frame.
-        min(48, max(36, 36 + (width - 600) * 0.035)).rounded()
+        if vinylInk != nil { return min(28, max(21, width * 0.067)).rounded() }
+        return min(48, max(36, 36 + (width - 600) * 0.035)).rounded()
     }
 
     var body: some View {
@@ -118,7 +120,8 @@ struct AppleMusicLyricsColumn: View {
             let fontSize = primaryFontSize(width: viewport.size.width)
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: 25 * fontSize / 36) {
+                    LazyVStack(alignment: vinylInk == nil ? .leading : .center,
+                               spacing: vinylInk == nil ? 25 * fontSize / 36 : 0.91 * fontSize) {
                         Color.clear.frame(height: viewport.size.height * anchor.y + overscan)
                         ForEach(Array(lyrics.lines.enumerated()), id: \.element.id) { index, line in
                             AppleMusicLyricRow(
@@ -128,7 +131,7 @@ struct AppleMusicLyricsColumn: View {
                                 isBrowsing: isUserScrolling,
                                 isSeekTarget: seekFeedback?.index == index,
                                 fontSize: fontSize,
-                                viewportHeight: viewport.size.height
+                                viewportHeight: viewport.size.height, vinylInk: vinylInk
                             ) {
                                 seekFeedback = LyricSeekFeedback(
                                     index: index, revision: cursor.seekRevision &+ 1
@@ -810,6 +813,7 @@ private struct AppleMusicLyricRow: View, Equatable {
     let isSeekTarget: Bool
     let fontSize: CGFloat
     let viewportHeight: CGFloat
+    let vinylInk: Color?
     let seek: () -> Void
 
     @EnvironmentObject private var settings: SettingsManager
@@ -821,7 +825,7 @@ private struct AppleMusicLyricRow: View, Equatable {
         lhs.line == rhs.line && lhs.isActive == rhs.isActive
             && lhs.visualDistance == rhs.visualDistance && lhs.isBrowsing == rhs.isBrowsing
             && lhs.isSeekTarget == rhs.isSeekTarget && lhs.fontSize == rhs.fontSize
-            && lhs.viewportHeight == rhs.viewportHeight
+            && lhs.viewportHeight == rhs.viewportHeight && lhs.vinylInk == rhs.vinylInk
     }
 
     // Both blur and opacity have reached their limits by six rows away.
@@ -830,17 +834,19 @@ private struct AppleMusicLyricRow: View, Equatable {
     private var opacity: Double {
         if isActive || isSeekTarget { return 1 }
         if isBrowsing || contrast == .increased { return 0.72 }
+        if vinylInk != nil { return max(0.17, 0.55 - Double(abs(distance)) * 0.075) }
         return distance < 0 ? 0.30 : max(0.30, 0.58 - Double(abs(distance)) * 0.055)
     }
 
     private var blur: CGFloat {
         guard !isActive, !isSeekTarget, !isBrowsing, contrast != .increased,
               !blurGate.suppressed else { return 0 }
+        if vinylInk != nil { return min(3.5, CGFloat(max(0, abs(distance) - 1)) * 0.74) }
         return min(3.5, CGFloat(abs(distance)) * 0.65)
     }
 
     private var glows: Bool {
-        isActive && !(settings.verbatimLyrics && line.words?.isEmpty == false)
+        vinylInk == nil && isActive && !(settings.verbatimLyrics && line.words?.isEmpty == false)
     }
 
     private var annotationFont: Font {
@@ -855,7 +861,7 @@ private struct AppleMusicLyricRow: View, Equatable {
     }
 
     private var annotationColor: Color {
-        .white.opacity(isActive ? 0.76 : 0.25)
+        (vinylInk ?? .white).opacity(isActive ? 0.76 : (vinylInk == nil ? 0.25 : 0.70))
     }
 
     @ViewBuilder
@@ -873,11 +879,11 @@ private struct AppleMusicLyricRow: View, Equatable {
     @ViewBuilder
     private var backgroundVocal: some View {
         if let background = line.background {
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: vinylInk == nil ? .leading : .center, spacing: 0) {
                 LyricMainText(
                     line: background.line(id: line.id, time: line.time), isActive: isActive,
                     size: fontSize * 0.62, weight: .semibold,
-                    verbatim: settings.verbatimLyrics, inactiveOpacity: 1
+                    verbatim: settings.verbatimLyrics, inactiveOpacity: 1, vinylInk: vinylInk
                 )
                 .opacity(0.78)
                 if settings.showLyricsTranslation, let translation = background.translation {
@@ -893,13 +899,13 @@ private struct AppleMusicLyricRow: View, Equatable {
 
     var body: some View {
         Button(action: seek) {
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: vinylInk == nil ? .leading : .center, spacing: 0) {
                 romanization
                 // Keep the typesetting constant and animate a transform instead
                 // of changing the font size: wrapping stays stable on line changes.
                 LyricMainText(
                     line: line, isActive: isActive, size: fontSize, weight: .bold,
-                    verbatim: settings.verbatimLyrics, inactiveOpacity: 1
+                    verbatim: settings.verbatimLyrics, inactiveOpacity: 1, vinylInk: vinylInk
                 )
                 if settings.showLyricsTranslation, let translation = line.translation {
                     Text(translation)
@@ -910,12 +916,13 @@ private struct AppleMusicLyricRow: View, Equatable {
                 }
                 backgroundVocal
             }
-            .foregroundStyle(.white)
-            .multilineTextAlignment(.leading)
+            .foregroundStyle(vinylInk ?? .white)
+            .multilineTextAlignment(vinylInk == nil ? .leading : .center)
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: vinylInk == nil ? .leading : .center)
             .opacity(opacity)
-            .scaleEffect(isActive || isBrowsing || isSeekTarget ? 1 : 0.98, anchor: .leading)
+            .scaleEffect(isActive || isBrowsing || isSeekTarget ? 1 : 0.98,
+                         anchor: vinylInk == nil ? .leading : .center)
             // A transparent shadow still costs an offscreen pass per visible row.
             // Karaoke glyphs carry their own glow; blurring the whole row again
             // on every wipe frame drops frames.
