@@ -691,11 +691,10 @@ struct PlayerClearanceSpacer: View {
         if UIDevice.current.userInterfaceIdiom == .pad {
             Color.clear.frame(height: Theme.Layout.scrollBreathingMargin)
         } else if #available(iOS 26.0, *) {
-            // On iOS 26+, the native TabView bottom accessory automatically
-            // expands the content safe area insets; keep only the breathing margin.
+            // The phone dock reserves its actual height with a safe area inset.
             Color.clear.frame(height: Theme.Layout.scrollBreathingMargin)
         } else {
-            // On iOS < 26, customTabInterface floats above content and requires
+            // On iOS < 26, the phone dock floats above content and requires
             // explicit bottom clearance.
             Color.clear.frame(
                 height: player.hasCurrentTrack

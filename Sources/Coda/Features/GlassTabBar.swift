@@ -82,6 +82,8 @@ struct GlassTabBar: View {
     let items: [Item]
     @Binding var selection: IOSTab
     var onReselect: (IOSTab) -> Void = { _ in }
+    /// The phone dock keeps the outer glass alive while it contracts to a circle.
+    var insidePhoneDock = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -95,7 +97,15 @@ struct GlassTabBar: View {
         reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.35, dampingFraction: 0.82)
     }
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        if insidePhoneDock {
+            controls
+        } else {
+            controls.modifier(LegacyTabSurface())
+        }
+    }
+
+    private var controls: some View {
         GeometryReader { geo in
             let count = max(items.count, 1)
             let cellW = max(geo.size.width, 1) / CGFloat(count)
@@ -107,7 +117,7 @@ struct GlassTabBar: View {
 
             ZStack(alignment: .leading) {
                 selectionPill
-                    .frame(width: cellW - 8, height: contentHeight)
+                    .frame(width: max(0, cellW - (insidePhoneDock ? 0 : 8)), height: contentHeight)
                     .position(x: pillX, y: geo.size.height / 2)
                     .opacity(selectedIndex == nil ? 0 : 1)
 
@@ -130,11 +140,11 @@ struct GlassTabBar: View {
         .frame(height: contentHeight)
         .padding(innerInset)
         .blocksTouchPassThrough(in: Capsule())
-        .modifier(LegacyTabSurface())
     }
 
     private func itemLabel(_ item: GlassTabBar.Item) -> some View {
-        TabBarItemLabel(title: Text(item.title), icon: item.icon, isSelected: selection == item.tab)
+        TabBarItemLabel(title: Text(item.title), icon: item.icon, isSelected: selection == item.tab,
+                        selectionTint: insidePhoneDock ? .blue : Theme.accent)
     }
 
     private var selectionPill: some View { TabSelectionPill() }
@@ -179,6 +189,7 @@ struct TabBarItemLabel: View {
     let icon: String
     let isSelected: Bool
     var metrics: Metrics = .regular
+    var selectionTint: Color = Theme.accent
 
     var body: some View {
         VStack(spacing: metrics.spacing) {
@@ -198,7 +209,7 @@ struct TabBarItemLabel: View {
             }
         }
         .foregroundStyle(isSelected
-                         ? AnyShapeStyle(Theme.accent)
+                         ? AnyShapeStyle(selectionTint)
                          : AnyShapeStyle(Color.primary.opacity(0.8)))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())

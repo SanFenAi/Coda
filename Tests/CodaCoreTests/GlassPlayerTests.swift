@@ -39,6 +39,55 @@ struct GlassPlayerTests {
         #expect(!IOSTab.search.ownsSearchField(atRoot: false))
     }
 
+    @Test func searchReturnsToTheLastRealTab() {
+        var tabs = PhoneTabSelection()
+        for origin in [IOSTab.home, .explore, .library, .home, .library] {
+            tabs.current = origin
+            #expect(!tabs.showsDockField(atRoot: true, landscape: false))
+            tabs.current = .search
+            tabs.current = .search
+            #expect(tabs.returnTab == origin)
+            #expect(tabs.showsDockField(atRoot: true, landscape: false))
+            tabs.current = tabs.returnTab
+            #expect(tabs.current == origin)
+        }
+    }
+
+    @Test func searchDetailAndRotationDoNotChangeTheReturnDestination() {
+        var tabs = PhoneTabSelection()
+        tabs.current = .library
+        tabs.current = .search
+        #expect(!tabs.showsDockField(atRoot: false, landscape: false))
+        #expect(!tabs.showsDockField(atRoot: true, landscape: true))
+        #expect(!tabs.showsDockField(atRoot: false, landscape: true))
+        #expect(tabs.showsDockField(atRoot: true, landscape: false))
+        #expect(tabs.returnTab == .library)
+    }
+
+    @Test func dockKeepsTheSameOuterEdgesWhenEnteringAndEditingSearch() {
+        for width: CGFloat in [320, 375, 390, 402, 430, 440] {
+            let normal = PhoneDockLayout(width: width, expanded: false, editing: false)
+            let search = PhoneDockLayout(width: width, expanded: true, editing: false)
+            let editing = PhoneDockLayout(width: width, expanded: true, editing: true)
+            let stale = PhoneDockLayout(width: width, expanded: false, editing: true)
+            #expect(normal.trailingWidth == normal.height)
+            #expect(normal.leadingWidth >= 3 * 44 + 8)
+            #expect(search.leadingWidth == search.height)
+            #expect(search.leadingWidth == editing.leadingWidth)
+            #expect(search.leadingWidth >= 44)
+            #expect(editing.trailingWidth >= 168)
+            #expect(!stale.showsDismiss)
+            #expect(stale.trailingWidth == normal.trailingWidth)
+            #expect(search.trailingWidth == editing.trailingWidth + PhoneDockLayout.gap + editing.height)
+            for layout in [normal, search, editing, stale] {
+                let buttons = layout.leadingWidth + layout.trailingWidth + PhoneDockLayout.gap
+                let endEditing: CGFloat = layout.showsDismiss ? (layout.height + PhoneDockLayout.gap) : 0
+                #expect(layout.margin == normal.margin)
+                #expect(buttons + endEditing + 2 * layout.margin == width)
+            }
+        }
+    }
+
     @Test func tapsOpenAndWeakOrRetractedDragsDoNothing() {
         #expect(MiniPlayerInput.tap.action(canGoBack: true) == .open)
         // Even if a recognized drag ends at the start, it must not open.

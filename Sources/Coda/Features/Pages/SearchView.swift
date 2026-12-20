@@ -342,9 +342,10 @@ struct SearchView: View {
 
 /// The phone tab and in-page fields share one query, one search session and the same results.
 struct SearchPageContent: View {
-    enum Placement { case combined, phoneInline }
+    enum Placement { case combined, phoneInline, phoneDock }
     private let placement: Placement
     private let inputActive: Bool
+    private let endDockEditing: () -> Void
     private var phoneLayout = PhonePageLayout()
     @StateObject private var session: SearchSession
     @ObservedObject private var mode = AggregateMode.shared
@@ -358,9 +359,10 @@ struct SearchPageContent: View {
     #endif
 
     init(text: Binding<String>, placement: Placement, focusRequested: Binding<Bool> = .constant(false),
-         inputActive: Bool = true) {
+         inputActive: Bool = true, endDockEditing: @escaping () -> Void = {}) {
         self.placement = placement
         self.inputActive = inputActive
+        self.endDockEditing = endDockEditing
         _focusRequested = focusRequested
         _searchText = text
         _session = StateObject(wrappedValue: SearchSession(query: text.wrappedValue))
@@ -507,8 +509,8 @@ struct SearchPageContent: View {
         ScenePreservingScrollView {
             VStack(alignment: .leading, spacing: Theme.Spacing.section) {
                 #if os(iOS)
-                AppTabRootTitleHeader(pageGapBelow: Theme.Spacing.section + 8)
-                if UIDevice.current.userInterfaceIdiom == .pad || phoneLayout.isEnabled {
+                AppTabRootTitleHeader(pageGapBelow: Theme.Spacing.section + (placement == .phoneDock ? 0 : 8))
+                if placement != .phoneDock && (UIDevice.current.userInterfaceIdiom == .pad || phoneLayout.isEnabled) {
                     inlineSearchField
                         .padding(.horizontal, phoneLayout.contentInset)
                         .pageHeaderTopPadding(8)
@@ -584,6 +586,7 @@ struct SearchPageContent: View {
     /// session can otherwise keep its own text and swallow the chip tap.
     private func applyKeyword(_ keyword: String) {
         searchFocused = false
+        endDockEditing()
         searchText = keyword
         session.setQuery(keyword)
     }
