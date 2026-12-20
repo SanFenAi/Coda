@@ -10,6 +10,16 @@ struct SearchRefreshTests {
             from: Data("{\"songs\":[{\"id\":\(id),\"name\":\"song\"}]}".utf8))
     }
 
+    /// A missing search request must fail the test instead of spinning forever.
+    private func waitUntilRequested(_ started: () -> Bool) async throws {
+        let clock = ContinuousClock()
+        let limit = clock.now.advanced(by: .seconds(5))
+        while !started() {
+            guard clock.now < limit else { throw URLError(.timedOut) }
+            try await Task.sleep(nanoseconds: 2_000_000)
+        }
+    }
+
     @Test func olderQueryCannotOverwriteNewerResults() async throws {
         var pending: CheckedContinuation<SearchPage, Error>?
         let fresh = try result(id: 2)
@@ -18,7 +28,7 @@ struct SearchRefreshTests {
             return fresh
         }
         let old = Task { await model.load(tab: .songs) }
-        while pending == nil { await Task.yield() }
+        try await waitUntilRequested { pending != nil }
         model.setQuery("new")
         await model.load(tab: .songs)
         pending?.resume(returning: try result(id: 1))
@@ -88,7 +98,7 @@ struct SearchRefreshTests {
         }
         model.tab = .songs
         let first = Task { await model.load(tab: .songs) }
-        while pending == nil { await Task.yield() }
+        try await waitUntilRequested { pending != nil }
         model.tab = .albums
         pending?.resume(returning: result)
         await first.value
@@ -100,7 +110,7 @@ struct SearchRefreshTests {
     @Test func switchingThroughAllRestoresFullSongTab() async throws {
         let full = try result(id: 100)
         let preview = try result(id: 12)
-        let model = SearchViewModel(query: "song") { _, _, limit, _ in limit == 100 ? full : preview }
+        let model = SearchViewModel(query: "song", supports: { _ in true }) { _, _, limit, _ in limit == 100 ? full : preview }
         await model.load(tab: .songs)
         #expect(model.songs.first?.id == 100)
         await model.load(tab: .all)
@@ -120,7 +130,7 @@ struct SearchRefreshTests {
         var offsets: [Int] = []
         let first = try page(Array(1...100), total: 102)
         let last = try page([100, 101, 102], total: 102)
-        let model = SearchViewModel(query: "song") { _, _, _, offset in
+        let model = SearchViewModel(query: "song", supports: { _ in true }) { _, _, _, offset in
             offsets.append(offset)
             return offset == 0 ? first : last
         }
@@ -151,7 +161,7 @@ struct SearchRefreshTests {
         model.tab = .songs
         await model.load(tab: .songs)
         let next = Task { await model.loadMoreSongs() }
-        while pending == nil { await Task.yield() }
+        try await waitUntilRequested { pending != nil }
         #expect(model.isLoadingMoreSongs)
         model.setQuery("new")
         await model.load(tab: .songs)
@@ -196,7 +206,7 @@ struct SearchRefreshTests {
         let first = try cardPage(Array(1...10), total: 12)
         let last = try cardPage([10, 11, 12], total: 12)
         var nextOffsets: [Int] = []
-        let model = SearchViewModel(query: "cards") { _, _, _, offset in
+        let model = SearchViewModel(query: "cards", supports: { _ in true }) { _, _, _, offset in
             if offset > 0 { nextOffsets.append(offset) }
             return offset == 0 ? first : last
         }
@@ -220,14 +230,15 @@ struct SearchRefreshTests {
         let first = try cardPage(Array(1...10), total: 20)
         let fresh = try cardPage([999], total: 1)
         var pending: CheckedContinuation<SearchPage, Error>?
-        let model = SearchViewModel(query: "old") { query, _, _, offset in
+        let model = SearchViewModel(query: "old", supports: { _ in true }) { query, _, _, offset in
             if query == "new" { return fresh }
             if offset == 0 { return first }
             return try await withCheckedThrowingContinuation { pending = $0 }
         }
         await model.load(tab: .all)
+        try #require(model.horizontalLoading(for: .albums).hasMore)
         let request = Task { await model.loadMoreCards(.albums) }
-        while pending == nil { await Task.yield() }
+        try await waitUntilRequested { pending != nil }
         #expect(model.horizontalLoading(for: .albums).isLoading)
         model.setQuery("new")
         await model.load(tab: .all)

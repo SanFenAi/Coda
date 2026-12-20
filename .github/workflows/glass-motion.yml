@@ -13,6 +13,8 @@ concurrency:
 
 jobs:
   build:
+    # A test harness change can validate the same app commit without replacing its IPA.
+    if: github.event_name != 'push' || !startsWith(github.event.head_commit.message, '[tests only]')
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -78,7 +80,9 @@ jobs:
             export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
           fi
           xcodebuild -version
-          swift test --filter 'MotionCoverTests|GlassPlayerTests|NowPlayingSplitColumnPlanTests|SearchRefreshTests|ImageThumbnailTests|PlaylistArtworkTests' > "$RUNNER_TEMP/swift-test.log" 2>&1 || {
+          swift test --filter 'MotionCoverTests|GlassPlayerTests|NowPlayingSplitColumnPlanTests|SearchRefreshTests|ImageThumbnailTests|PlaylistArtworkTests' 2>&1 |
+            tee "$RUNNER_TEMP/swift-test.log" |
+            awk '/Build complete!|Test .* started|Test .* passed|Issue recorded|failed|error:|Test run with/ { print; fflush() }' || {
             grep -E 'error:|failed|Issue recorded' "$RUNNER_TEMP/swift-test.log" | sort -u | head -80 || true
             tail -35 "$RUNNER_TEMP/swift-test.log"
             exit 1
