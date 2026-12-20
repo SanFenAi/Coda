@@ -16,3 +16,35 @@ enum QueueOrder: String, Codable, Sendable, CaseIterable {
         self.init(rawValue: raw)
     }
 }
+
+/// The mobile button represents two underlying settings with one symbol.
+/// A legacy session or external controller may have disabled both. Its
+/// first tap enters list repeat without changing how that session resumes.
+enum PlaybackCycleMode: Equatable {
+    case loop, single, shuffle
+
+    init?(repeatMode: RepeatMode, shuffled: Bool) {
+        if repeatMode == .one { self = .single }
+        else if shuffled { self = .shuffle }
+        else if repeatMode == .all { self = .loop }
+        else { return nil }
+    }
+
+    var next: Self {
+        switch self {
+        case .loop: return .single
+        case .single: return .shuffle
+        case .shuffle: return .loop
+        }
+    }
+
+    var repeatMode: RepeatMode {
+        switch self {
+        case .loop: return .all
+        case .single: return .one
+        case .shuffle: return .off
+        }
+    }
+
+    var order: QueueOrder { self == .shuffle ? .shuffled : .listed }
+}

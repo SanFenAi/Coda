@@ -24,7 +24,8 @@ final class VinylCoverMotion: NSObject, ObservableObject, UIGestureRecognizerDel
     private weak var recognizer: UIPanGestureRecognizer?
     private var requestDismiss: (() -> Void)?
     private var displayLink: CADisplayLink?
-    private var startTime: CFTimeInterval = 0
+    private var startTime: CFTimeInterval?
+    private var lastTime: CFTimeInterval?
     private var duration: CFTimeInterval = 0
     private var from: CGFloat = 0
     private var to: CGFloat = 1
@@ -34,20 +35,39 @@ final class VinylCoverMotion: NSObject, ObservableObject, UIGestureRecognizerDel
     private var initial: CGFloat = 1
     private var releaseSpeed: CGFloat = 0
 
-    func open(surface: UIView, requestDismiss: @escaping () -> Void, completion: @escaping () -> Void) {
+    var canPreview: Bool { surface == nil }
+
+    func preview(at fraction: CGFloat, source: CGRect?) {
+        displayLink?.invalidate()
+        displayLink = nil
+        endAction = nil
+        self.source = source
+        progress = VinylPlayerGeometry.clamp(fraction)
+    }
+
+    func returnToBar(completion: @escaping () -> Void) {
+        settle(at: 0, duration: 0.24, completion: completion)
+    }
+
+    func open(surface: UIView, continuingLift: Bool, requestDismiss: @escaping () -> Void,
+              completion: @escaping () -> Void) {
         self.surface = surface
         self.requestDismiss = requestDismiss
         closing = false
         releaseSpeed = 0
-        progress = 0
-        updateSource()
+        if !continuingLift {
+            progress = 0
+            updateSource()
+        } else if source == nil {
+            updateSource()
+        }
         let pan = UIPanGestureRecognizer(target: self, action: #selector(pull(_:)))
         pan.maximumNumberOfTouches = 1
         pan.delegate = self
         surface.addGestureRecognizer(pan)
         recognizer = pan
         surface.alpha = 1
-        settle(at: 1, duration: 0.46, completion: completion)
+        settle(at: 1, duration: 0.48 - 0.20 * Double(progress), completion: completion)
     }
 
     func close(completion: @escaping () -> Void) {
@@ -80,7 +100,10 @@ final class VinylCoverMotion: NSObject, ObservableObject, UIGestureRecognizerDel
         from = progress
         to = target
         self.duration = UIAccessibility.isReduceMotionEnabled ? 0.16 : duration
-        startTime = CACurrentMediaTime()
+        // Start at the first frame UIKit can actually present. Laying out
+        // lyrics and decoding the cover can delay that frame substantially.
+        startTime = nil
+        lastTime = nil
         endAction = completion
         let link = CADisplayLink(target: self, selector: #selector(step(_:)))
         link.add(to: .main, forMode: .common)
@@ -88,9 +111,14 @@ final class VinylCoverMotion: NSObject, ObservableObject, UIGestureRecognizerDel
     }
 
     @objc private func step(_ link: CADisplayLink) {
-        let elapsed = (link.timestamp - startTime) / duration
-        let t = VinylPlayerGeometry.clamp(CGFloat(elapsed))
-        let eased = 1 - (1 - t) * (1 - t) * (1 - t)
+        guard link === displayLink else { return }
+        let now = link.timestamp
+        var start = startTime ?? now
+        if let lastTime { start += max(0, now - lastTime - 1.0 / 24) }
+        startTime = start
+        lastTime = now
+        let t = VinylPlayerGeometry.clamp(CGFloat((now - start) / duration))
+        let eased = to == 1 ? t * (2 - t) : 1 - (1 - t) * (1 - t) * (1 - t)
         progress = t == 1 ? to : from + (to - from) * eased
         if t == 1 {
             link.invalidate()

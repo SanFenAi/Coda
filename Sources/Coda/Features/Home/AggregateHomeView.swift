@@ -306,6 +306,10 @@ private struct AggregateSectionView: View, Equatable {
 
     private var home: AggregateProviderHome { section.home }
     private var provider: MusicProvider { home.provider }
+    private var showsPlaceholder: Bool {
+        if case .loading = section.content { return true }
+        return false
+    }
 
     var body: some View {
         // The container keeps every section exactly one row of the lazy stack.
@@ -321,6 +325,7 @@ private struct AggregateSectionView: View, Equatable {
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
+        .loadingCrossfade(showsPlaceholder)
     }
 
     private func sceneShelf(_ scenes: [QishuiListeningScene], isLoading: Bool) -> some View {

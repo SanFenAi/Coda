@@ -43,6 +43,60 @@ struct SearchRefreshTests {
         #expect(model.errorMessage == nil)
     }
 
+    @Test func tabSelectionRestoresFullResultsBeforeItsTaskRuns() async throws {
+        let full = try result(id: 100)
+        let preview = try result(id: 12)
+        var fullRequests = 0
+        let model = SearchViewModel(query: "song", supports: { _ in true }) { _, _, limit, _ in
+            if limit == 100 { fullRequests += 1; return full }
+            return preview
+        }
+        await model.load(tab: .all)
+        model.tab = .songs
+        #expect(model.songs.first?.id == 12)
+        #expect(!model.loadedTabs.contains(.songs))
+        #expect(!model.hasMoreSongs)
+        await model.load(tab: .songs)
+        model.tab = .all
+        #expect(model.songs.first?.id == 12)
+        model.tab = .songs
+        #expect(model.songs.first?.id == 100)
+        await model.load(tab: .songs)
+        #expect(fullRequests == 1)
+        model.setQuery("next")
+        model.tab = .all
+        #expect(model.songs.isEmpty)
+    }
+
+    @Test func categoryChangesNeverExtendTypingDelay() {
+        let session = SearchSession(query: "")
+        session.setQuery("歌", typing: true)
+        let deadline = session.inputDeadline
+        #expect(deadline != nil)
+        session.model(aggregating: false).tab = .artists
+        #expect(session.inputDeadline == deadline)
+        session.setQuery("歌手")
+        #expect(session.inputDeadline == nil)
+        #expect(session.model(aggregating: false).query == "歌手")
+    }
+
+    @Test func leavingATabInvalidatesItsOutstandingResponse() async throws {
+        var pending: CheckedContinuation<SearchPage, Error>?
+        let result = try result(id: 44)
+        let model = SearchViewModel(query: "song") { _, _, _, _ in
+            try await withCheckedThrowingContinuation { pending = $0 }
+        }
+        model.tab = .songs
+        let first = Task { await model.load(tab: .songs) }
+        while pending == nil { await Task.yield() }
+        model.tab = .albums
+        pending?.resume(returning: result)
+        await first.value
+        #expect(model.songs.isEmpty)
+        #expect(!model.isLoading)
+        #expect(!model.loadedTabs.contains(.songs))
+    }
+
     @Test func switchingThroughAllRestoresFullSongTab() async throws {
         let full = try result(id: 100)
         let preview = try result(id: 12)

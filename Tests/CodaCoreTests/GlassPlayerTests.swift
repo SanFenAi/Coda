@@ -3,6 +3,24 @@ import Testing
 @testable import CodaCore
 
 struct GlassPlayerTests {
+    @Test func playbackModeCycleNeverCombinesShuffleAndRepeatOne() {
+        let modes: [PlaybackCycleMode] = [.loop, .single, .shuffle]
+        var mode = PlaybackCycleMode(repeatMode: .off, shuffled: false)
+        #expect(mode == nil)
+        for expected in modes + modes {
+            let target = mode?.next ?? .loop
+            #expect(target == expected)
+            #expect((target.order == .shuffled) == (expected == .shuffle))
+            #expect((target.repeatMode == .one) == (expected == .single))
+            #expect((target.repeatMode == .all) == (expected == .loop))
+            mode = PlaybackCycleMode(repeatMode: target.repeatMode, shuffled: target.order == .shuffled)
+            #expect(mode == expected)
+        }
+        // CarPlay and older versions can set both flags independently.
+        #expect(PlaybackCycleMode(repeatMode: .one, shuffled: true) == .single)
+        #expect(PlaybackCycleMode(repeatMode: .all, shuffled: true) == .shuffle)
+    }
+
     @Test func vinylMotionStartsAtTheRealBarAndEndsAtTheDiscCenter() {
         let layout = VinylPlayerGeometry(size: CGSize(width: 440, height: 956), top: 62, bottom: 34, showsVolume: false)
         let bar = CGRect(x: 12, y: 800, width: 416, height: 52)
@@ -62,6 +80,41 @@ struct GlassPlayerTests {
         #expect(!VinylPlayerGeometry.shouldClose(distance: 210, speed: -720))
         #expect(VinylPlayerGeometry.shouldClose(distance: 44, speed: 800))
         #expect(VinylPlayerGeometry.shouldClose(distance: 122, speed: 0))
+    }
+
+    @Test func liftTracksTheFingerWithoutTurningSidewaysSwipesIntoOpens() {
+        let layout = VinylPlayerGeometry(size: CGSize(width: 440, height: 956), top: 62, bottom: 34, showsVolume: false)
+        let bar = layout.source(nil)
+        func lift(_ x: CGFloat, _ y: CGFloat) -> CGFloat {
+            VinylPlayerGeometry.liftProgress(translation: CGSize(width: x, height: y), sourceY: bar.minY)
+        }
+        #expect(lift(1, -8) == 0)
+        #expect(lift(0, 84) == 0)
+        #expect(lift(48, -73) == 0)
+        #expect(lift(115, -18) == 0)
+        #expect(lift(-115, -18) == 0)
+        #expect(lift(0, -24) > 0)
+        #expect(gesture(0, -24) == nil)
+        #expect(gesture(0, -110) == .open)
+        let card = layout.card(bar, progress: lift(4, -110))
+        #expect(abs(card.minY - (bar.minY - 110)) < 0.01)
+        #expect(lift(0, -900) > lift(0, -500))
+        #expect(lift(0, -5000) <= 0.60)
+        #expect(VinylPlayerGeometry.liftProgress(translation: CGSize(width: 0, height: -110), sourceY: 0) == 0)
+    }
+
+    @Test func lyricJumpRejectsReplacedRowsAndRespectsTimingCorrection() {
+        let first = LyricLine(id: 0, time: 0.2, text: "第一句")
+        let second = LyricLine(id: 1, time: 3, text: "第二句")
+        let lyrics = ParsedLyrics(lines: [first, second])
+        let replaced = ParsedLyrics(lines: [first, LyricLine(id: 1, time: 6, text: "新版本")])
+        #expect(LyricSeekTarget.time(for: second, at: 1, in: lyrics, offset: 0.5) == 2.5)
+        #expect(LyricSeekTarget.time(for: first, at: 0, in: lyrics, offset: 1) == 0)
+        #expect(LyricSeekTarget.time(for: second, at: 0, in: lyrics, offset: 0) == nil)
+        #expect(LyricSeekTarget.time(for: second, at: 1, in: replaced, offset: 0) == nil)
+        #expect(LyricSeekTarget.time(for: second, at: 1, in: nil, offset: 0) == nil)
+        #expect(LyricSeekTarget.time(for: second, at: 5, in: lyrics, offset: 0) == nil)
+        #expect(LyricSeekTarget.time(for: second, at: 1, in: lyrics, offset: .nan) == nil)
     }
 
     @Test func mobileVolumeIsHiddenWithoutLeavingAGap() {
@@ -132,6 +185,41 @@ struct GlassPlayerTests {
         let input = MiniPlayerInput.drag(translation: CGSize(width: dx, height: dy),
                                          predicted: CGSize(width: predictedX, height: predictedY))
         return input.action(canGoBack: canGoBack)
+    }
+
+    @Test func phoneScrollEndClearsBothFloatingBars() {
+        // The safe area already includes the home indicator. A paused song
+        // still owns its full row, but editing collapses it.
+        for margin: CGFloat in [0, 6] {
+            func gap(_ track: Bool, _ editing: Bool) -> CGFloat {
+                PhoneDockLayout.scrollClearance(hasTrack: track, editing: editing,
+                                                landscape: false, bottomMargin: margin)
+            }
+            #expect(gap(true, false) == 134 + margin)
+            #expect(gap(false, false) == 74 + margin)
+            #expect(gap(true, true) == gap(false, false))
+            #expect(gap(false, true) == gap(false, false))
+            #expect(PhoneDockLayout.showsPlayer(hasTrack: true, editing: false))
+            #expect(!PhoneDockLayout.showsPlayer(hasTrack: true, editing: true))
+            #expect(PhoneDockLayout.scrollClearance(hasTrack: true, editing: false,
+                                                     landscape: true, bottomMargin: margin) == 8)
+        }
+    }
+
+    @Test func dockOnlySelectsOnADeliberateHorizontalDrag() {
+        func target(_ x: CGFloat, _ dx: CGFloat, _ dy: CGFloat, width: CGFloat = 100) -> Int? {
+            DockTabDrag.target(x: x, translation: CGSize(width: dx, height: dy), cellWidth: width, count: 3)
+        }
+        #expect(target(263, 220, 3) == 2)
+        #expect(target(130, -107, 2) == 1)
+        #expect(target(-5, -100, 0) == 0)
+        #expect(target(340, 195, 0) == 2)
+        #expect(target(101, 7, 0) == nil)
+        #expect(target(104, 20, 20) == nil)
+        #expect(target(120, 30, -80) == nil)
+        #expect(target(120, 50, 2, width: 0) == nil)
+        #expect(target(.nan, 50, 2) == nil)
+        #expect(DockTabDrag.target(x: 8, translation: CGSize(width: 8, height: 0), cellWidth: 40, count: 0) == nil)
     }
 
     @Test func onlyTheSearchRootOwnsTheKeyboard() {

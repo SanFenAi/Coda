@@ -184,6 +184,7 @@ struct PlatformMarkRow: View {
 /// so the two coincide.
 struct CoverPlatformMarks: View {
     let providers: [MusicProvider]
+    var backdropOpacity: Double = 0.14
 
     private enum Ratio {
         static let center: CGFloat = 0.1063
@@ -227,7 +228,7 @@ struct CoverPlatformMarks: View {
                 }
                 .foregroundStyle(.white)
                 .padding(side * (Ratio.disc - Ratio.glyph) / 2)
-                .background(Capsule().fill(.black.opacity(0.14)))
+                .background(Capsule().fill(.black.opacity(backdropOpacity)))
                 .fixedSize()
                 .offset(x: inset, y: inset)
             }

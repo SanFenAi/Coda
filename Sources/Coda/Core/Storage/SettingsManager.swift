@@ -446,7 +446,7 @@ final class SettingsManager: ObservableObject {
     /// AutoMix analyzes the upcoming track's audio, which costs CPU and,
     /// for streamed tracks, an extra download.
     @Published var automixEnabled: Bool {
-        didSet { RunLog.setting("AutoMix", oldValue, automixEnabled); UserDefaults.standard.set(automixEnabled, forKey: Keys.automix) }
+        didSet { RunLog.setting("自动混音", oldValue, automixEnabled); UserDefaults.standard.set(automixEnabled, forKey: Keys.automix) }
     }
 
     #if os(iOS)

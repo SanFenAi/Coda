@@ -23,6 +23,30 @@ struct PhoneDockLayout {
     static let barHeight: CGFloat = 62
     static let fieldHeight: CGFloat = 48
 
+    // The search field changes size inside a fixed-height dock. The player
+    // stays put while paused and only yields its space during text entry.
+    static func showsPlayer(hasTrack: Bool, editing: Bool) -> Bool {
+        hasTrack && !editing
+    }
+
+    static func stackHeight(hasTrack: Bool, editing: Bool) -> CGFloat {
+        guard showsPlayer(hasTrack: hasTrack, editing: editing) else { return barHeight }
+        return barHeight + Theme.Layout.FloatingChrome.miniPlayerHeight + Theme.Layout.FloatingChrome.barSpacing
+    }
+
+    static func scrollClearance(hasTrack: Bool, editing: Bool, landscape: Bool, bottomMargin: CGFloat) -> CGFloat {
+        // The landscape bar already has its own content margin.
+        guard !landscape else { return Theme.Layout.scrollBreathingMargin }
+        return stackHeight(hasTrack: hasTrack, editing: editing) + bottomMargin + Theme.Layout.FloatingChrome.extraPadding
+    }
+
+    static var bottomMargin: CGFloat {
+        #if os(iOS)
+        if #available(iOS 26.0, *) { return 0 }
+        #endif
+        return Theme.Layout.FloatingChrome.bottomMargin
+    }
+
     let gap: CGFloat
     let margin: CGFloat
     let leadingWidth: CGFloat
@@ -44,6 +68,17 @@ struct PhoneDockLayout {
 }
 
 #if os(iOS)
+private struct PhoneDockEditingKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var phoneDockEditing: Bool {
+        get { self[PhoneDockEditingKey.self] }
+        set { self[PhoneDockEditingKey.self] = newValue }
+    }
+}
+
 /// One glass surface contracts from the primary tabs to their return icon.
 /// The other grows from a magnifier into the only portrait text field.
 struct PhoneTabDock: View {
@@ -67,7 +102,7 @@ struct PhoneTabDock: View {
 
     var body: some View {
         VStack(spacing: Theme.Layout.FloatingChrome.barSpacing) {
-            if chrome.hasCurrentTrack && !editing {
+            if PhoneDockLayout.showsPlayer(hasTrack: chrome.hasCurrentTrack, editing: editing) {
                 // Outside the glass group so the player keeps its own zoom source.
                 IOSMiniPlayerBar(presentation: .legacyOverlay, transitionNamespace: transitionNamespace)
                     .frame(height: Theme.Layout.FloatingChrome.miniPlayerHeight)

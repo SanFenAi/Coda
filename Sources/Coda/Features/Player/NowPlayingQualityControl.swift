@@ -46,7 +46,7 @@ struct NowPlayingQualityControl: View {
     var body: some View {
         ZStack {
             if autoMix.isActive {
-                AutoMixStatusPill(status: autoMix)
+                AutoMixStatusPill(status: autoMix, ink: ink)
                     .transition(.opacity.combined(with: .scale(scale: 0.92)))
             } else if !title.isEmpty {
                 // Keep the trigger separate from the scrubber gesture.
@@ -65,6 +65,7 @@ struct NowPlayingQualityControl: View {
     /// The drawn capsule's frame in `rowSpace`, so the scrubber row's finger
     /// fallback can match the visible badge exactly.
     var visibleFrame: Binding<CGRect>? = nil
+    var ink: Color = .white
 
     /// Opens 音源优选 for the current track; shared with the scrubber row's
     /// finger fallback (see `NowPlayingScrubber`).
@@ -83,7 +84,7 @@ struct NowPlayingQualityControl: View {
         } label: {
             HStack(spacing: 4) {
                 if player.isSwitchingAudioQuality {
-                    ProgressView().controlSize(.mini).tint(.white)
+                    ProgressView().controlSize(.mini).tint(ink)
                 } else if let badgeQuality,
                           [AudioQuality.lossless, .hires, .jyeffect, .sky, .jymaster].contains(badgeQuality) {
                     QualityWaveMark()
@@ -94,11 +95,11 @@ struct NowPlayingQualityControl: View {
                     .lineLimit(1)
             }
             .font(.system(size: 10.5, weight: .medium))
-            .foregroundStyle(.white.opacity(0.70))
+            .foregroundStyle(ink.opacity(0.80))
             .padding(.horizontal, 7)
             .frame(height: 21)
             .overlay {
-                Capsule().strokeBorder(.white.opacity(0.28), lineWidth: 0.75)
+                Capsule().strokeBorder(ink.opacity(0.32), lineWidth: 0.75)
             }
             .fixedSize(horizontal: true, vertical: false)
             // Taps count only on the drawn capsule, not the wider slot.
@@ -142,6 +143,7 @@ private struct QualityWaveMark: Shape {
 /// progress bar and the percentage, in the quality badge's place.
 private struct AutoMixStatusPill: View {
     @ObservedObject var status: AutoMixTransitionStatus
+    let ink: Color
 
     private var percent: Int { status.percent ?? 0 }
 
@@ -152,7 +154,7 @@ private struct AutoMixStatusPill: View {
                 .modifier(AutoMixWaveformPulse())
             Text("混音中")
                 .lineLimit(1)
-            AutoMixProgressBar(fraction: Double(percent) / 100)
+            AutoMixProgressBar(fraction: Double(percent) / 100, ink: ink)
                 .frame(width: 30, height: 3)
             Text(verbatim: "\(percent)%")
                 .monospacedDigit()
@@ -160,11 +162,11 @@ private struct AutoMixStatusPill: View {
                 .frame(minWidth: 24, alignment: .trailing)
         }
         .font(.system(size: 10.5, weight: .medium))
-        .foregroundStyle(.white.opacity(0.86))
+        .foregroundStyle(ink.opacity(0.86))
         .padding(.horizontal, 8)
         .frame(height: 21)
-        .background(Capsule().fill(.white.opacity(0.16)))
-        .overlay { Capsule().strokeBorder(.white.opacity(0.28), lineWidth: 0.75) }
+        .background(Capsule().fill(ink.opacity(0.12)))
+        .overlay { Capsule().strokeBorder(ink.opacity(0.28), lineWidth: 0.75) }
         .fixedSize(horizontal: true, vertical: false)
         .frame(maxWidth: .infinity, minHeight: 24)
         .allowsHitTesting(false)
@@ -186,12 +188,13 @@ private struct AutoMixStatusPill: View {
 /// draws differently on macOS and iPadOS 16.
 private struct AutoMixProgressBar: View {
     let fraction: Double
+    let ink: Color
 
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.25))
-                Capsule().fill(.white.opacity(0.9))
+                Capsule().fill(ink.opacity(0.25))
+                Capsule().fill(ink.opacity(0.9))
                     .frame(width: geo.size.width * min(max(fraction, 0), 1))
             }
         }

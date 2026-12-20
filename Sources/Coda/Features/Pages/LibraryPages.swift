@@ -102,6 +102,7 @@ private struct RecentsList: View {
                 )
             }
         }
+        .contentCrossfade(on: provider)
         .environment(\.trackVersions, platforms)
         .phoneCoverFlow(title: String(localized: "最近播放"), tracks: displayed.map(\.song), isLoading: isLoading && error == nil, cover: nil,
                         source: .none, context: .recents)
@@ -279,6 +280,7 @@ private struct CloudList: View {
                 }
             }
         }
+        .contentCrossfade(on: provider)
         .environment(\.trackVersions, platforms)
         .onReceive(Publishers.MergeMany(drives.map { $0.resource.objectWillChange })) { _ in revision &+= 1 }
         .phoneCoverFlow(title: String(localized: "音乐云盘"), tracks: displayed, isLoading: isLoading, cover: nil, source: .cloud, context: .cloud)

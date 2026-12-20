@@ -35,6 +35,9 @@ struct SettingsView: View {
                 .accessibilityIdentifier("settingsForm")
         }
         .modifier(MusicAccountsPresenter(presentation: accountsPresentation))
+        #if os(iOS)
+        .tint(Theme.settingsAccent)
+        #endif
     }
 
     private var settingsForm: some View {
@@ -79,6 +82,14 @@ struct SettingsPageView: View {
     let page: SettingsPage
 
     var body: some View {
+        destination
+            #if os(iOS)
+            .tint(Theme.settingsAccent)
+            #endif
+    }
+
+    @ViewBuilder
+    private var destination: some View {
         switch page {
         case .general: GeneralSettingsPage()
         #if os(macOS)
@@ -108,7 +119,15 @@ struct SettingsPageLink<Status: View>: View {
     var body: some View {
         NavigationLink(value: Destination.settings(page)) {
             HStack {
+                #if os(iOS)
+                Label {
+                    Text(title).foregroundStyle(.primary)
+                } icon: {
+                    Image(systemName: systemImage).foregroundStyle(Theme.settingsAccent)
+                }
+                #else
                 Label(title, systemImage: systemImage)
+                #endif
                 Spacer()
                 status.foregroundStyle(.secondary)
             }
@@ -127,7 +146,7 @@ private struct AutoMixSettingsLink: View {
     @EnvironmentObject private var settings: SettingsManager
 
     var body: some View {
-        SettingsPageLink(page: .autoMix, title: "AutoMix", systemImage: "point.topleft.down.to.point.bottomright.curvepath") {
+        SettingsPageLink(page: .autoMix, title: "自动混音", systemImage: "point.topleft.down.to.point.bottomright.curvepath") {
             Text(settings.automixEnabled ? "已开启" : "已关闭")
         }
     }
@@ -276,7 +295,7 @@ private struct GeneralSettingsPage: View {
 private struct AutoMixSettingsPage: View {
     var body: some View {
         SettingsPageForm { AutoMixSettingsSection() }
-            .settingsPageTitle("AutoMix")
+            .settingsPageTitle("自动混音")
     }
 }
 

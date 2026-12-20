@@ -167,6 +167,7 @@ struct AggregateLibrarySections: View {
                     .padding(.horizontal, inset)
                 }
             }
+            .contentCrossfade(on: layout)
             .alert("重命名歌单", isPresented: Binding(get: { renaming != nil },
                                                  set: { if !$0 { renaming = nil } })) {
                 TextField("歌单名称", text: $renameText)
@@ -207,9 +208,10 @@ struct AggregateLibrarySections: View {
 
     /// One shelf per signed-in platform, keeping the user's order within each.
     private func platformShelves(_ entries: [LibraryPlaylistEntry]) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.section) {
+        let grouped = Dictionary(grouping: entries, by: \.provider)
+        return VStack(alignment: .leading, spacing: Theme.Spacing.section) {
             ForEach(mode.providers) { provider in
-                platformShelf(provider, entries: entries.filter { $0.provider == provider })
+                platformShelf(provider, entries: grouped[provider] ?? [])
             }
         }
     }

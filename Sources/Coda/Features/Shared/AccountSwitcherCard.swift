@@ -47,10 +47,12 @@ struct SwitcherCard: View {
     let isOn: Bool
     /// Shows a reorder grip in place of the on/off mark.
     var isReordering = false
+    var cornerRadius: CGFloat = 16
+    var selectedTint: Color = Theme.accent
 
     private static let avatarSize: CGFloat = 40
 
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 16, style: .continuous) }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: cornerRadius, style: .continuous) }
 
     private var background: MusicAccountCardBackground.Style {
         isOn ? .flowing(identity.provider) : .muted(identity.provider)
@@ -81,19 +83,24 @@ struct SwitcherCard: View {
                     .frame(width: 22, height: 22)
                     .accessibilityHidden(true)
             } else {
-                MusicAccountCardSwitchMark(isOn: isOn, size: 22)
+                MusicAccountCardSwitchMark(isOn: isOn, size: 22, selectedTint: selectedTint)
             }
         }
         .shadow(color: .black.opacity(0.12), radius: 4, y: 1)
         .padding(.horizontal, Theme.Spacing.control)
         .frame(maxWidth: .infinity, minHeight: 60)
         .foregroundStyle(.white)
-        .background {
-            GeometryReader { MusicAccountCardBackground(style: background, size: $0.size) }
-        }
         .clipShape(shape)
+        .background {
+            GeometryReader { proxy in
+                MusicAccountCardBackground(style: background, size: proxy.size, cornerRadius: cornerRadius)
+            }
+        }
         .overlay { shape.strokeBorder(.primary.opacity(0.08), lineWidth: 0.5) }
         .contentShape(shape)
+        #if os(iOS)
+        .contentShape([.contextMenuPreview, .dragPreview], shape)
+        #endif
     }
 
     private var subtitle: String {

@@ -48,11 +48,16 @@ struct PlaylistArtwork: View {
                   playlistID: playlist.id, pixelSize: pixelSize, animated: animated)
     }
 
+    private func cardURL(_ url: URL?) -> URL? {
+        guard playlistID != nil, pixelSize >= 128 else { return url }
+        return url?.playlistCardThumbnail
+    }
+
     var body: some View {
         if let coverURL {
-            CachedAsyncImage(url: coverURL, animated: animated)
+            CachedAsyncImage(url: cardURL(coverURL), animated: animated)
         } else {
-            CachedAsyncImage(url: resolvedID == playlistID ? resolvedURL : nil, animated: animated)
+            CachedAsyncImage(url: resolvedID == playlistID ? cardURL(resolvedURL) : nil, animated: animated)
                 .task(id: lookupKey) {
                     guard let playlistID else { return }
                     let result = await PlaylistArtworkStore.shared.cover(id: playlistID)

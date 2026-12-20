@@ -16,7 +16,7 @@ struct PlayerBar: View {
 
 /// Apple Music-inspired adaptive center player capsule inside `LandscapeChromeBar`
 /// for Mac and iPad wide windows:
-/// - Left: Shuffle / Previous / Play-Pause / Next / Repeat transport cluster
+/// - Left: Mode / Play-Pause on iPad, full transport controls on Mac
 /// - Center: Artwork + Title ★ / Artist — Album + inline controls + slim bottom scrubber line
 /// - Right: Lyrics / Queue / AirPlay-Device / Volume utility cluster
 /// Gracefully collapses secondary clusters at narrower window widths.
@@ -30,22 +30,6 @@ struct AdaptiveCapsulePlayerBar: View {
     @State private var favoriteSheetTrack: Track?
     #endif
 
-    private var orderActive: Bool {
-        #if os(macOS)
-        player.queueOrder != .listed
-        #else
-        player.shuffleEnabled
-        #endif
-    }
-
-    private func cycleOrder() {
-        #if os(macOS)
-        player.cycleQueueOrder()
-        #else
-        player.toggleShuffle()
-        #endif
-    }
-
     var body: some View {
         GeometryReader { proxy in
             let width = proxy.size.width
@@ -55,7 +39,7 @@ struct AdaptiveCapsulePlayerBar: View {
             let showsDesktopLyricsInline = width >= 600
             HStack(spacing: usesAppleMusicSplit ? 4 : 8) {
                 if usesAppleMusicSplit {
-                    leftTransportCluster(showsOrderAndRepeat: showsFullTransport)
+                    leftTransportCluster(showsMode: showsFullTransport)
                         .fixedSize(horizontal: true, vertical: false)
                         .padding(.trailing, 8)
                     centerTrackDisplay(
@@ -95,34 +79,41 @@ struct AdaptiveCapsulePlayerBar: View {
 
     // MARK: - Left transport cluster (Apple Music style)
 
-    private func leftTransportCluster(showsOrderAndRepeat: Bool) -> some View {
+    private func leftTransportCluster(showsMode: Bool) -> some View {
         HStack(spacing: 2) {
-            if showsOrderAndRepeat {
+            #if os(iOS)
+            if showsMode {
+                PlaybackModeButton(size: 14, width: 36, height: 36, tint: .primary)
+            }
+            #else
+            if showsMode {
                 AppleMusicPillIconButton(
                     icon: player.isFMMode ? "trash" : "shuffle",
                     label: player.isFMMode ? "不喜欢" : "随机播放",
                     size: 13.5,
-                    active: !player.isFMMode && orderActive,
+                    active: !player.isFMMode && player.queueOrder != .listed,
                     disabled: !player.hasCurrentTrack
                 ) {
-                    if player.isFMMode { player.fmTrash() } else { cycleOrder() }
+                    if player.isFMMode { player.fmTrash() } else { player.cycleQueueOrder() }
                 }
             }
             PlayerTransportButton(icon: "backward.fill", label: "上一首", size: 17,
                                   width: 32, tint: .primary, height: 36,
                                   disabled: !player.hasCurrentTrack || player.isFMMode,
                                   action: player.previous)
+            #endif
             PlayerPlayPauseButton(isPlaying: player.isPlaying, isLoading: player.showsPlaybackLoading,
                                   size: 21, width: 34, tint: .primary, height: 36,
                                   action: player.togglePlayPause)
                 .disabled(!player.hasCurrentTrack)
                 .opacity(player.hasCurrentTrack ? 1 : 0.4)
                 .accessibilityIdentifier("iPadPlayPauseButton")
+            #if os(macOS)
             PlayerTransportButton(icon: "forward.fill", label: "下一首", size: 17,
                                   width: 32, tint: .primary, height: 36,
                                   disabled: !player.hasCurrentTrack,
                                   action: player.next)
-            if showsOrderAndRepeat {
+            if showsMode {
                 AppleMusicPillIconButton(
                     icon: player.repeatMode == .one ? "repeat.1" : "repeat",
                     label: "循环模式",
@@ -133,6 +124,7 @@ struct AdaptiveCapsulePlayerBar: View {
                     player.cycleRepeatMode()
                 }
             }
+            #endif
         }
         .frame(height: LandscapeChromeBar.height)
     }
@@ -314,20 +306,24 @@ struct AdaptiveCapsulePlayerBar: View {
 
     private func compactTrailingControls(showsMore: Bool) -> some View {
         HStack(spacing: 0) {
+            #if os(macOS)
             PlayerTransportButton(icon: "backward.fill", label: "上一首", size: 17,
                                   width: 32, tint: .primary, height: 36,
                                   disabled: !player.hasCurrentTrack || player.isFMMode,
                                   action: player.previous)
+            #endif
             PlayerPlayPauseButton(isPlaying: player.isPlaying, isLoading: player.showsPlaybackLoading,
                                   size: 19, width: 32, tint: .primary, height: 36,
                                   action: player.togglePlayPause)
                 .disabled(!player.hasCurrentTrack)
                 .opacity(player.hasCurrentTrack ? 1 : 0.4)
                 .accessibilityIdentifier("iPadPlayPauseButton")
+            #if os(macOS)
             PlayerTransportButton(icon: "forward.fill", label: "下一首", size: 17,
                                   width: 32, tint: .primary, height: 36,
                                   disabled: !player.hasCurrentTrack,
                                   action: player.next)
+            #endif
             if showsMore {
                 moreMenuButton(showsPlaybackControls: true, showsPlaybackPanels: true)
             }
@@ -588,15 +584,19 @@ private struct DockedPlayerBar: View {
     private func controls(showsPanelControls: Bool) -> some View {
         HStack(spacing: 0) {
             favoriteButton
+            #if os(macOS)
             PlayerTransportButton(icon: "backward.fill", label: "上一首", size: 24,
                                   width: 44, tint: .primary, height: 44,
                                   disabled: player.isFMMode, action: player.previous)
+            #endif
             PlayerPlayPauseButton(isPlaying: player.isPlaying, isLoading: player.showsPlaybackLoading,
                                   size: 26, width: 44, tint: .primary, height: 44,
                                   action: player.togglePlayPause)
                 .accessibilityIdentifier("iPadPlayPauseButton")
+            #if os(macOS)
             PlayerTransportButton(icon: "forward.fill", label: "下一首", size: 24,
                                   width: 44, tint: .primary, height: 44, action: player.next)
+            #endif
             CurrentPlaybackDeviceButton(showsName: false, tint: .primary)
             #if os(macOS)
             VolumeControl(controlWidth: 44)
@@ -951,6 +951,54 @@ struct IPadDockedPlayerBar: View {
 
 #endif
 
+#if os(iOS)
+extension PlaybackCycleMode {
+    var icon: String {
+        switch self {
+        case .loop: return "repeat"
+        case .single: return "repeat.1"
+        case .shuffle: return "shuffle"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .loop: return String(localized: "循环播放")
+        case .single: return String(localized: "重复一首")
+        case .shuffle: return String(localized: "随机播放")
+        }
+    }
+}
+
+/// The same mode and FM action follow the track across portrait and wide layouts.
+struct PlaybackModeButton: View {
+    @EnvironmentObject private var player: PlayerService
+    let size: CGFloat
+    let width: CGFloat
+    let height: CGFloat
+    var tint: Color = PlayerControlAppearance.tint
+
+    var body: some View {
+        let mode = player.playbackCycleMode
+        let next = mode?.next ?? .loop
+        let fm = player.isFMMode
+        PlayerTransportButton(icon: fm ? "trash" : (mode?.icon ?? next.icon),
+                              label: fm ? "不喜欢" : (mode?.title ?? "开启循环播放"),
+                              size: size, width: width, tint: tint, height: height,
+                              active: !fm && mode != nil, disabled: !player.hasCurrentTrack) {
+            if player.isFMMode {
+                player.fmTrash()
+            } else {
+                player.cyclePlaybackMode()
+                if let current = player.playbackCycleMode { ToastCenter.shared.show(current.title) }
+            }
+        }
+        .accessibilityHint(fm ? Text("不喜欢，换一首") : Text("切换到\(next.title)"))
+        .accessibilityIdentifier("playbackModeButton")
+    }
+}
+#endif
+
 /// One transport row for iPhone and iPad, in either orientation.
 struct PlayerTransportControls: View {
     @EnvironmentObject private var player: PlayerService
@@ -961,40 +1009,25 @@ struct PlayerTransportControls: View {
 
     private var glyphScale: CGFloat { min(maxGlyphScale, width / 280) }
 
-    private var orderIcon: String {
-        #if os(macOS)
-        player.queueOrder.symbolName
-        #else
-        "shuffle"
-        #endif
-    }
-
-    private var orderActive: Bool {
-        #if os(macOS)
-        player.queueOrder != .listed
-        #else
-        player.shuffleEnabled
-        #endif
-    }
-
-    private func cycleOrder() {
-        #if os(macOS)
-        player.cycleQueueOrder()
-        #else
-        player.toggleShuffle()
-        #endif
-    }
+    #if os(iOS)
+    let showsQueue: Bool
+    let onQueue: () -> Void
+    #endif
 
     var body: some View {
         HStack(spacing: 0) {
+            #if os(iOS)
+            PlaybackModeButton(size: 17 * glyphScale, width: width / 5, height: height)
+            #else
             PlayerTransportButton(
-                icon: player.isFMMode ? "trash" : orderIcon,
+                icon: player.isFMMode ? "trash" : player.queueOrder.symbolName,
                 label: player.isFMMode ? "不喜欢" : "随机播放",
                 size: 17 * glyphScale, width: width / 5, height: height,
-                active: !player.isFMMode && orderActive
+                active: !player.isFMMode && player.queueOrder != .listed
             ) {
-                if player.isFMMode { player.fmTrash() } else { cycleOrder() }
+                if player.isFMMode { player.fmTrash() } else { player.cycleQueueOrder() }
             }
+            #endif
             PlayerTransportButton(icon: "backward.fill", label: "上一首", size: 28 * glyphScale,
                                   width: width / 5, height: height, disabled: player.isFMMode, action: player.previous)
             PlayerPlayPauseButton(isPlaying: player.isPlaying, isLoading: player.showsPlaybackLoading,
@@ -1003,10 +1036,15 @@ struct PlayerTransportControls: View {
                 .accessibilityIdentifier("iPadPlayPauseButton")
             PlayerTransportButton(icon: "forward.fill", label: "下一首", size: 28 * glyphScale,
                                   width: width / 5, height: height, action: player.next)
+            #if os(iOS)
+            PlayerTransportButton(icon: "music.note.list", label: "待播清单", size: 19 * glyphScale,
+                                  width: width / 5, height: height, active: showsQueue, action: onQueue)
+            #else
             PlayerTransportButton(icon: player.repeatMode == .one ? "repeat.1" : "repeat",
                                   label: "循环模式", size: 17 * glyphScale, width: width / 5, height: height,
                                   active: player.repeatMode != .off, disabled: player.isFMMode,
                                   action: player.cycleRepeatMode)
+            #endif
         }
     }
 }

@@ -71,6 +71,14 @@ struct VinylPlayerStage<Backdrop: View, Panel: View, Footer: View, Wide: View>: 
             backdrop()
                 .frame(width: layout.size.width, height: layout.size.height)
                 .overlay {
+                    // Share the small dock artwork across the window handoff.
+                    // Only fade into the live background after the finger lifts.
+                    if p < 0.90 {
+                        liftBackdrop
+                            .opacity(Double(1 - VinylPlayerGeometry.ramp(p, from: 0.60, to: 0.90)))
+                    }
+                }
+                .overlay {
                     if scheme == .light {
                         Color.white.opacity(contrast == .increased ? 0.83 : 0.67)
                     } else {
@@ -91,7 +99,7 @@ struct VinylPlayerStage<Backdrop: View, Panel: View, Footer: View, Wide: View>: 
                 .position(x: layout.panel.midX, y: layout.panel.midY)
                 .scaleEffect(showsRecord && !reduceMotion ? 0.94 : 1, anchor: .center)
                 .opacity(showsRecord ? 0 : 1)
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: showsRecord)
+                .animation(reduceMotion ? nil : AppAnimation.groupSwitch, value: showsRecord)
                 .opacity(fullOpacity)
                 .allowsHitTesting(!showsRecord)
                 .accessibilityHidden(showsRecord)
@@ -111,10 +119,23 @@ struct VinylPlayerStage<Backdrop: View, Panel: View, Footer: View, Wide: View>: 
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .position(x: rect.midX, y: rect.midY)
         .frame(width: layout.size.width, height: layout.size.height)
-        .opacity(reduceMotion ? Double(motion.progress) : Double(VinylPlayerGeometry.ramp(p, from: 0, to: 0.085)))
+        .opacity(reduceMotion ? Double(motion.progress) : Double(VinylPlayerGeometry.ramp(p, from: 0, to: 0.026)))
         .allowsHitTesting(motion.progress >= 0.995)
         .environment(\.colorScheme, scheme)
         .accessibilityIdentifier("vinylPlayerStage")
+    }
+
+    private var liftBackdrop: some View {
+        Color(uiColor: .systemBackground)
+            .overlay {
+                CachedAsyncImage(url: player.currentTrack?.album.picUrl?.resizedImageURL(128))
+                    .frame(width: 128, height: 128)
+                    .clipped()
+                    .blur(radius: 13)
+                    .scaleEffect(max(layout.size.width, layout.size.height) / 88)
+            }
+            .clipped()
+            .accessibilityHidden(true)
     }
 
     private func record(label: CGRect, progress: CGFloat) -> some View {
@@ -138,7 +159,7 @@ struct VinylPlayerStage<Backdrop: View, Panel: View, Footer: View, Wide: View>: 
             }
             .frame(width: diameter, height: diameter)
             .scaleEffect(visible || reduceMotion ? 1 : 0.92)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.23), value: showsRecord)
+            .animation(reduceMotion ? nil : AppAnimation.groupSwitch, value: showsRecord)
         }
         .accessibilityLabel("黑胶唱片，显示歌词")
         .accessibilityIdentifier("vinylSwitchToLyrics")

@@ -5,6 +5,14 @@ import SwiftUI
 enum Theme {
     /// NetEase red, tuned slightly warmer for macOS.
     static let accent = Color(red: 0.925, green: 0.286, blue: 0.286) // #EC4949
+    // Navigation and account actions share the system tint inside the
+    // iOS settings stack. Provider artwork and status colors stay independent.
+    #if os(iOS)
+    static let settingsAccent = Color(uiColor: .systemBlue)
+    #else
+    static let settingsAccent = accent
+    #endif
+
     static let accentDeep = Color(red: 0.788, green: 0.161, blue: 0.161) // #C92929
 
     /// Shared translucent surface for the iPad navigation and playback bars.
@@ -181,6 +189,8 @@ enum Theme {
 /// Motion tokens (mirrors kaset's `AppAnimation`).
 enum AppAnimation {
     static let quick = Animation.easeOut(duration: 0.15)
+    static let groupDuration: Double = 0.20
+    static let groupSwitch = Animation.easeOut(duration: groupDuration)
     static let standard = Animation.easeInOut(duration: 0.25)
     static let smooth = Animation.easeInOut(duration: 0.35)
     static let spring = Animation.spring(response: 0.35, dampingFraction: 0.7)

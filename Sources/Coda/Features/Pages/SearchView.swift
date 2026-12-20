@@ -46,10 +46,16 @@ final class SearchViewModel: ObservableObject {
         let cardPages: [Tab: CardPage]
     }
     private var snapshots: [Tab: Snapshot] = [:]
+    private var displayedTab: Tab?
     private var generation = UUID()
     @Published var errorMessage: String?
     var query: String
-    @Published var tab: Tab = .all
+    @Published var tab: Tab = .all {
+        didSet {
+            guard oldValue != tab else { return }
+            prepare(tab)
+        }
+    }
     @Published var songs: [Track] = []
     @Published var artists: [ArtistSummary] = []
     @Published var albums: [AlbumSummary] = []
@@ -94,6 +100,7 @@ final class SearchViewModel: ObservableObject {
         loadingCards = []
         cardErrors = [:]
         loadedTabs.removeAll()
+        displayedTab = nil
         snapshots = [:]
         songs = []
         artists = []
@@ -101,21 +108,36 @@ final class SearchViewModel: ObservableObject {
         playlists = []
     }
 
-    func load(tab: Tab) async {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+    /// Restore the requested list in the picker's own update, before the
+    /// view's asynchronous task can paint the outgoing category for a frame.
+    private func prepare(_ requested: Tab) {
+        generation = UUID()
+        displayedTab = requested
+        isLoading = false
         isLoadingMoreSongs = false
+        errorMessage = nil
         songPageError = nil
         loadingCards = []
         cardErrors = [:]
-        if let saved = snapshots[tab] {
-            generation = UUID(); isLoading = false; errorMessage = nil
-            songs = saved.songs; artists = saved.artists
-            albums = saved.albums; playlists = saved.playlists
-            songOffset = saved.songOffset; hasMoreSongs = saved.hasMoreSongs
-            cardPages = saved.cardPages
-            return
-        }
+        // The mixed page can seed a first visit to one kind of result.
+        // It does not mark the full page as loaded or enable pagination.
+        let cached = snapshots[requested]
+        let preview = cached ?? snapshots[.all]
+        songs = preview?.songs ?? []
+        artists = preview?.artists ?? []
+        albums = preview?.albums ?? []
+        playlists = preview?.playlists ?? []
+        songOffset = cached?.songOffset ?? 0
+        hasMoreSongs = cached?.hasMoreSongs ?? false
+        cardPages = cached?.cardPages ?? [:]
+    }
+
+    func load(tab: Tab) async {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !Task.isCancelled, !trimmed.isEmpty else { return }
+        if displayedTab != tab { prepare(tab) }
+        // Reappearing after a push must not reset a running page request.
+        guard snapshots[tab] == nil else { return }
         let request = UUID()
         generation = request
         isLoading = true
@@ -285,7 +307,8 @@ final class SearchSession: ObservableObject {
     private let single: SearchViewModel
     private let merged: SearchViewModel
     private var platforms: [MusicProvider: SearchViewModel] = [:]
-    private var query: String
+    @Published private(set) var query: String
+    @Published private(set) var inputDeadline: ContinuousClock.Instant? = nil
 
     init(query: String) {
         self.query = query
@@ -307,9 +330,17 @@ final class SearchSession: ObservableObject {
         return model
     }
 
-    func setQuery(_ newQuery: String) {
-        query = newQuery
+    /// Debounce edits once per query, not once per platform, tab or appearance.
+    func setQuery(_ newQuery: String, typing: Bool = false) {
+        if newQuery == query {
+            if !typing, let deadline = inputDeadline, deadline > ContinuousClock().now {
+                inputDeadline = nil
+            }
+            return
+        }
+        inputDeadline = typing && !newQuery.isEmpty ? ContinuousClock().now.advanced(by: .milliseconds(260)) : nil
         for model in [single, merged] + platforms.values { model.setQuery(newQuery) }
+        query = newQuery
     }
 
     /// The platform order changed: every merged result may be out of date.
@@ -384,7 +415,7 @@ struct SearchPageContent: View {
             #endif
         }
         .onChange(of: searchText) { newValue in
-            session.setQuery(newValue)
+            session.setQuery(newValue, typing: true)
         }
         .appTabRootNavigationTitle(pageTitle)
         .onChange(of: mode.searchProviders) { session.platformsChanged(to: $0) }
@@ -534,13 +565,20 @@ struct SearchPageContent: View {
                 if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     let aggregating = !mode.searchProviders.isEmpty
                     let model = session.model(aggregating: aggregating)
-                    if aggregating { scopePicker } else { SearchTabPicker(model: model) }
-                    SearchResultsView(model: model, query: searchText,
-                                      merged: aggregating && session.scope == .all ? session : nil,
-                                      providers: mode.searchProviders,
-                                      source: resultsSource(aggregating: aggregating))
-                        .id(aggregating ? session.scope.title : "")
-                        .contentCrossfade(on: session.scope)
+                    Group {
+                        if aggregating { scopePicker } else { SearchTabPicker(model: model) }
+                    }
+                    .aboveHorizontalScroller()
+                    ZStack(alignment: .topLeading) {
+                        SearchResultsView(model: model, query: session.query,
+                                          merged: aggregating && session.scope == .all ? session : nil,
+                                          providers: mode.searchProviders,
+                                          source: resultsSource(aggregating: aggregating),
+                                          inputDeadline: session.inputDeadline)
+                            .id(ObjectIdentifier(model))
+                            .transition(.opacity)
+                    }
+                    .contentCrossfade(on: session.scope)
                 } else {
                     ExploreShelves(placement == .combined ? .all : .charts)
                 }
@@ -573,7 +611,7 @@ struct SearchPageContent: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .animation(.easeOut(duration: 0.2), value: searchKeywords)
+        .contentCrossfade(on: searchKeywords)
     }
 
     private func resultsSource(aggregating: Bool) -> SearchKindRoute.Source {
@@ -679,12 +717,14 @@ private struct SearchResultsView: View {
     let providers: [MusicProvider]
     /// Where a section title's full list loads its results from.
     let source: SearchKindRoute.Source
+    let inputDeadline: ContinuousClock.Instant?
     private var phoneLayout = PhonePageLayout()
     @ObservedObject private var aggregate: AggregateSearch
     @Environment(\.openDestination) private var openDestination
 
     init(model: SearchViewModel, query: String, merged: SearchSession?, providers: [MusicProvider],
-         source: SearchKindRoute.Source) {
+         source: SearchKindRoute.Source, inputDeadline: ContinuousClock.Instant? = nil) {
+        self.inputDeadline = inputDeadline
         self.model = model
         self.query = query
         self.merged = merged
@@ -695,7 +735,8 @@ private struct SearchResultsView: View {
 
     private static let unused = AggregateSearch()
 
-    private struct LoadKey: Hashable {
+    private struct LoadKey: Equatable {
+        let deadline: ContinuousClock.Instant?
         let tab: SearchViewModel.Tab
         let query: String
         let providers: [MusicProvider]
@@ -731,11 +772,13 @@ private struct SearchResultsView: View {
         .environment(\.showsTrackPlatformMarks, false)
         .contentCrossfade(on: model.tab)
         .loadingCrossfade(isPending)
-        .task(id: LoadKey(tab: model.tab, query: query, providers: merged == nil ? [] : providers)) {
-            if !model.loadedTabs.contains(model.tab) {
-                do { try await Task.sleep(nanoseconds: 400_000_000) } catch { return }
+        .task(id: LoadKey(deadline: inputDeadline, tab: model.tab, query: query,
+                          providers: merged == nil ? [] : providers)) { [tab = model.tab] in
+            if let deadline = inputDeadline, deadline > ContinuousClock().now, !model.loadedTabs.contains(tab) {
+                do { try await ContinuousClock().sleep(until: deadline) } catch { return }
             }
-            await model.load(tab: model.tab)
+            guard !Task.isCancelled, model.query == query, model.tab == tab else { return }
+            await model.load(tab: tab)
         }
     }
 

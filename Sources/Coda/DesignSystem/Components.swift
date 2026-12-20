@@ -504,10 +504,11 @@ struct CollectionStarIcon: View {
 /// insertion/removal transition is a fade.
 struct ContentCrossfade<Value: Equatable>: ViewModifier {
     let value: Value
+    var animation: Animation = AppAnimation.standard
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
-        content.animation(reduceMotion ? nil : AppAnimation.standard, value: value)
+        content.animation(reduceMotion ? nil : animation, value: value)
     }
 }
 
@@ -520,6 +521,6 @@ extension View {
 
     /// Cross-fades content when a segmented control or tab switches it.
     func contentCrossfade<Value: Equatable>(on value: Value) -> some View {
-        modifier(ContentCrossfade(value: value))
+        modifier(ContentCrossfade(value: value, animation: AppAnimation.groupSwitch))
     }
 }

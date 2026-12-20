@@ -64,6 +64,7 @@ private struct QishuiSceneShelf: View {
             // cards were kept in the places of columns that had arrived.
             if isLoading { loadingShelf } else { shelf }
         }
+        .loadingCrossfade(isLoading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("qishuiListeningModes")
         .onReceive(player.$pendingQishuiScene.combineLatest(player.$source, player.$isPlaying)

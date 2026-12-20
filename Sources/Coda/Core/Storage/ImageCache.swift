@@ -297,7 +297,63 @@ actor ImageCache {
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
             return thumbnailLimit(for: url) == nil ? PlatformImage(data: data) : nil
         }
+        if url.isPlaylistCardThumbnail, let trimmed = trimmingPlaylistFrame(image) {
+            return platformImage(trimmed)
+        }
         return platformImage(image)
+    }
+
+    /// Some illustrated covers include a narrow black frame inside the bitmap.
+    /// Look for the same sharp, dark-to-light boundary on all four sides.
+    /// This runs during thumbnail decoding, never in a scrolling view's body.
+    nonisolated static func trimmingPlaylistFrame(_ image: CGImage) -> CGImage? {
+        let side = 128
+        guard image.width == image.height, image.width >= side,
+              let sample = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8,
+                                     bytesPerRow: side, space: CGColorSpaceCreateDeviceGray(),
+                                     bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+        let bounds = CGRect(x: 0, y: 0, width: side, height: side)
+        sample.setFillColor(gray: 0, alpha: 1)
+        sample.fill(bounds)
+        sample.interpolationQuality = .medium
+        sample.draw(image, in: bounds)
+        guard let data = sample.data else { return nil }
+        // Keep the context that owns the pixel buffer alive through the last read.
+        defer { withExtendedLifetime(sample) {} }
+        let pixels = data.assumingMemoryBound(to: UInt8.self)
+        let row = sample.bytesPerRow
+        // Ignore corners and allow one anti-aliased row at the transition.
+        func boundary(start: Int, inward: Int, along: Int) -> Int? {
+            let span = (side / 8)..<(side - side / 8)
+            var lastDark = -1
+            for depth in 0...7 {
+                let base = start + depth * inward
+                var dark = 0, light = 0
+                for offset in span {
+                    let value = pixels[base + offset * along]
+                    if value < 45 { dark += 1 }
+                    if value >= 100 { light += 1 }
+                }
+                if dark * 10 >= span.count * 9 {
+                    lastDark = depth
+                } else if light * 4 >= span.count * 3 {
+                    return lastDark >= 1 && depth - lastDark <= 2 ? depth : nil
+                } else if depth < 2 || depth - lastDark > 1 {
+                    return nil
+                }
+            }
+            return nil
+        }
+        guard let top = boundary(start: 0, inward: row, along: 1),
+              let bottom = boundary(start: (side - 1) * row, inward: -row, along: 1),
+              let left = boundary(start: 0, inward: 1, along: row),
+              let right = boundary(start: side - 1, inward: -1, along: row) else { return nil }
+        let widest = max(top, bottom, left, right)
+        guard widest - min(top, bottom, left, right) <= 1 else { return nil }
+        // At most 1/16 per edge, keeping a square and cutting inside the rim.
+        let inset = CGFloat((widest + 1) * image.width) / CGFloat(side)
+        let square = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        return image.cropping(to: square.insetBy(dx: inset.rounded(.up), dy: inset.rounded(.up)))
     }
 
     private static func platformImage(_ image: CGImage) -> PlatformImage {

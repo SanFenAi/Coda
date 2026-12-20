@@ -1303,6 +1303,23 @@ final class PlayerService: ObservableObject {
         }
     }
 
+    #if os(iOS)
+    var playbackCycleMode: PlaybackCycleMode? {
+        PlaybackCycleMode(repeatMode: repeatMode, shuffled: shuffleEnabled)
+    }
+
+    func cyclePlaybackMode() {
+        guard hasCurrentTrack, !isFMMode else { return }
+        let target = playbackCycleMode?.next ?? .loop
+        // The prepared successor may no longer be next. Keep a live handover intact.
+        cancelAutoMixPreparation()
+        repeatMode = target.repeatMode
+        setQueueOrder(target.order)
+        persistState()
+        RunLog.info(.playback, "播放模式：\(target)")
+    }
+    #endif
+
     func cycleRepeatMode() {
         guard !isFMMode else { return }
         repeatMode = repeatMode.next

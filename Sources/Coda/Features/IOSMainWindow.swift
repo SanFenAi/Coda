@@ -247,7 +247,7 @@ struct IPadSplitStyle: ViewModifier {
 private struct OverFullScreenCover<CoverContent: View>: UIViewControllerRepresentable {
     @Binding var isPresented: Bool
     var onDismiss: () -> Void
-    var vinyl = false
+    var lift: VinylMiniPlayerLift?
     @ViewBuilder var content: () -> CoverContent
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -267,8 +267,8 @@ private struct OverFullScreenCover<CoverContent: View>: UIViewControllerRepresen
         coordinator.wantsPresented = { isPresented }
         let binding = $isPresented
         coordinator.requestDismiss = { binding.wrappedValue = false }
-        let driver = vinyl ? coordinator.vinylMotion : nil
-        coordinator.useVinyl = vinyl
+        let driver = lift?.motion
+        coordinator.lift = lift
         coordinator.makeContent = { AnyView(content().environment(\.vinylMotion, driver)) }
         if let hosting = coordinator.hosting { hosting.rootView = coordinator.makeContent() }
         coordinator.sync()
@@ -287,8 +287,7 @@ private struct OverFullScreenCover<CoverContent: View>: UIViewControllerRepresen
         var wantsPresented: () -> Bool = { false }
         var requestDismiss: () -> Void = {}
         var makeContent: () -> AnyView = { AnyView(EmptyView()) }
-        let vinylMotion = VinylCoverMotion()
-        var useVinyl = false
+        var lift: VinylMiniPlayerLift?
         private var motion: CoverZoomMotion?
         private var isTransitioning = false
         private var syncScheduled = false
@@ -324,9 +323,11 @@ private struct OverFullScreenCover<CoverContent: View>: UIViewControllerRepresen
                 self?.sync()
             }
             isTransitioning = true
-            if useVinyl {
-                top.present(hosting, animated: false) { [weak self] in
-                    self?.vinylMotion.open(surface: hosting.view, requestDismiss: dismiss, completion: ready)
+            if let lift {
+                top.present(hosting, animated: false) {
+                    let continued = lift.handOff()
+                    lift.motion.open(surface: hosting.view, continuingLift: continued,
+                                     requestDismiss: dismiss, completion: ready)
                 }
             } else {
                 let motion = CoverZoomMotion(surface: hosting.view, requestDismiss: dismiss)
@@ -348,13 +349,13 @@ private struct OverFullScreenCover<CoverContent: View>: UIViewControllerRepresen
                 }
             }
             if let motion { motion.close(completion: unmount) }
-            else if useVinyl { vinylMotion.close(completion: unmount) }
+            else if let lift { lift.motion.close(completion: unmount) }
             else { unmount() }
         }
 
         private func finishDismissal() {
             motion?.invalidate()
-            vinylMotion.invalidate()
+            lift?.motion.invalidate()
             motion = nil
             hosting = nil
             isTransitioning = false
@@ -1083,32 +1084,34 @@ public struct IOSMainWindow: View {
         .modifier(ToastOverlay())
     }
 
-    // The dock alone owns the portrait editor. The system TabView still
-    // hosts independent navigation stacks, with no global search controller.
-    @ViewBuilder
+    // Keep the dock outside the tab controller's transition surface. The
+    // scroll content owns its trailing space, even inside a pushed stack.
     private var tabInterface: some View {
-        if #available(iOS 26.0, *) {
-            phoneTabPages
-                .contentMargins(.bottom, isPhoneLandscape ? LandscapeChromeBar.height : 0)
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if !isPhoneLandscape { phoneDock }
-                }
-        } else {
-            // The legacy scroll views already include PlayerClearanceSpacer.
-            legacyPhonePages
-                .overlay(alignment: .bottom) {
-                    if !isPhoneLandscape {
-                        phoneDock.padding(.bottom, Theme.Layout.FloatingChrome.bottomMargin)
-                    }
-                }
+        Group {
+            if #available(iOS 26.0, *) {
+                phoneTabPages
+                    .contentMargins(.bottom, isPhoneLandscape ? LandscapeChromeBar.height : 0)
+            } else {
+                legacyPhonePages
+            }
         }
+        .environment(\.phoneDockEditing, dockSearchFocused && showsDockSearch)
+        .overlay(alignment: .bottom) {
+            if !isPhoneLandscape {
+                phoneDock.padding(.bottom, PhoneDockLayout.bottomMargin)
+            }
+        }
+    }
+
+    private var showsDockSearch: Bool {
+        phoneTabs.showsDockField(atRoot: searchPath.isEmpty, landscape: isPhoneLandscape)
     }
 
     private var phoneDock: some View {
         PhoneTabDock(
             selection: tabSelection,
             returnTab: phoneTabs.returnTab,
-            expanded: phoneTabs.showsDockField(atRoot: searchPath.isEmpty, landscape: isPhoneLandscape),
+            expanded: showsDockSearch,
             query: $phoneSearchText,
             focus: $dockSearchFocused,
             transitionNamespace: nowPlayingTransition,
@@ -1218,7 +1221,7 @@ public struct IOSMainWindow: View {
 
     // MARK: - Pushing pages
 
-    /// The tab bars select through here, so every switch pushes left or right.
+    /// Dock selection preserves the source stack when visiting search.
     private var tabSelection: Binding<IOSTab> {
         Binding(get: { phoneTabs.current }, set: { tab in
             guard tab != phoneTabs.current else { return }
@@ -1226,13 +1229,16 @@ public struct IOSMainWindow: View {
             // The magnifier always reveals the search root. The originating
             // stack (including any pushed album or playlist) stays untouched.
             if tab == .search { popToRoot(.search) }
-            if #available(iOS 26.0, *), tab == .search || phoneTabs.current == .search {
-                // Let the glass morph lead this transition without sliding a
-                // snapshot of the previous tab underneath the search field.
+            if #available(iOS 26.0, *) {
+                // Only blend the tab controller's pages. Never propagate the
+                // indicator's spring into navigation, grids or the search field.
+                if !reduceMotion { NativeTabPush.switchFromDock() }
                 phoneTabs.current = tab
-                return
+            } else {
+                slide(forward: Self.order(of: tab) > Self.order(of: phoneTabs.current)) {
+                    phoneTabs.current = tab
+                }
             }
-            slide(forward: Self.order(of: tab) > Self.order(of: phoneTabs.current), tapped: true) { phoneTabs.current = tab }
         })
     }
 
@@ -1253,8 +1259,7 @@ public struct IOSMainWindow: View {
 
     /// Makes a change of page as a push from one side: tabs, landscape shortcuts and
     /// Cover Flow coming or going all move the same way, with the same timing.
-    /// A dock tap already has its own glass animation.
-    private func slide(forward: Bool, tapped: Bool = false, _ change: @escaping () -> Void) {
+    private func slide(forward: Bool, _ change: @escaping () -> Void) {
         PageSlideDirection.forward = forward
         PageSlideDirection.leavingForward = forward
         let from = phoneTabs.current
@@ -1262,7 +1267,7 @@ public struct IOSMainWindow: View {
         // A tab chosen from code (the landscape bar): the native tab view would fade the
         // pages over each other, so the shown page is covered with its own picture first.
         var prepared: NativeTabPush.Prepared?
-        if #available(iOS 26.0, *), !reduceMotion, !tapped { prepared = NativeTabPush.prepare() }
+        if #available(iOS 26.0, *), !reduceMotion { prepared = NativeTabPush.prepare() }
         let coverFlowBefore = isCoverFlowUp
         change()
         guard phoneTabs.current != from else {
@@ -1387,8 +1392,17 @@ public struct IOSMainWindow: View {
 /// Used on iOS 26, where the native tab view holds the pages.
 @MainActor
 enum NativeTabPush {
-    /// A tab tapped in the dock: the swap is still to be drawn, and a system push
-    /// transition on the page container animates it.
+    /// The floating dock is a sibling of this container. A short, keyed
+    /// dissolve can be interrupted without another page sliding across it.
+    static func switchFromDock() {
+        guard let container = pageContainer() else { return }
+        let fade = CATransition()
+        fade.type = .fade
+        fade.duration = AppAnimation.groupDuration
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        container.layer.add(fade, forKey: "coda.tabPush")
+    }
+
     static func push(forward: Bool) {
         guard let container = pageContainer() else { return }
         let transition = CATransition()
@@ -1550,6 +1564,8 @@ private struct PlayerChromeGate<Gated: ViewModifier>: ViewModifier {
 private struct PlayerChromeCover<Cover: View>: ViewModifier {
     enum Style { case fullScreen, overFullScreen(vinyl: Bool) }
 
+    @StateObject private var lift = VinylMiniPlayerLift()
+
     @ObservedObject private var chrome = PlayerChromeState.shared
     let style: Style
     let onDismiss: () -> Void
@@ -1563,11 +1579,15 @@ private struct PlayerChromeCover<Cover: View>: ViewModifier {
                 cover($chrome.showNowPlaying)
             }
         case .overFullScreen(let vinyl):
-            content.background(
-                OverFullScreenCover(isPresented: $chrome.showNowPlaying, onDismiss: onDismiss, vinyl: vinyl) {
-                    cover($chrome.showNowPlaying)
-                }
-            )
+            content
+                .environment(\.miniPlayerLift, vinyl ? lift : nil)
+                .overlay { if vinyl { VinylLiftPreview(lift: lift) } }
+                .background(
+                    OverFullScreenCover(isPresented: $chrome.showNowPlaying, onDismiss: onDismiss,
+                                        lift: vinyl ? lift : nil) {
+                        cover($chrome.showNowPlaying)
+                    }
+                )
         }
     }
 }

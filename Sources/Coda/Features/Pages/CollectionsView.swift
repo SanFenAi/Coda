@@ -101,14 +101,17 @@ struct CollectionsView: View {
             ScenePreservingScrollView {
                 VStack(alignment: .leading, spacing: Theme.Spacing.section) {
                     controls
-                    content
+                    ZStack(alignment: .topLeading) {
+                        content.id(page.platform).transition(.opacity)
+                    }
+                    .loadingCrossfade(isLoading)
+                    .contentCrossfade(on: page.tab)
+                    .contentCrossfade(on: page.platform)
                     failures
                     PlayerClearanceSpacer()
                 }
                 .padding(.top, Theme.Spacing.component)
             }
-            .loadingCrossfade(isLoading)
-            .contentCrossfade(on: page.tab)
             .onChange(of: isLandscapePhone) { landscape in
                 if !landscape { reveal(scroll) }
             }
@@ -144,6 +147,7 @@ struct CollectionsView: View {
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
+            .aboveHorizontalScroller()
             if mode.providers.count > 1 { platformFilter }
         }
         .padding(.horizontal, Theme.Layout.contentInset)
@@ -166,12 +170,13 @@ struct CollectionsView: View {
                 if let provider { PlatformMark(provider: provider, size: 16).accessibilityHidden(true) }
                 Text(provider.map { LocalizedStringKey($0.shortName) } ?? "全部")
             }
-            .font(Theme.Typography.secondary.weight(isSelected ? .semibold : .regular))
+            .font(Theme.Typography.secondary.weight(.medium))
             .foregroundStyle(isSelected ? Theme.accent : Color.primary)
             .padding(.horizontal, 12)
             .frame(height: 32)
             .background(Capsule().fill(isSelected ? Theme.accent.opacity(0.14) : Color.primary.opacity(0.06)))
             .contentShape(Capsule())
+            .contentCrossfade(on: isSelected)
         }
         .buttonStyle(PressableButtonStyle(pressScale: 0.94))
         .accessibilityAddTraits(isSelected ? .isSelected : [])

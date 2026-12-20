@@ -23,5 +23,6 @@ struct HomeCoverShelf<Item: Identifiable, Card: View>: View {
             HorizontalCardLoadingColumn(rows: rows, width: cardWidth, cornerRadius: HomeLayout.coverCornerRadius)
         }
         .compatScrollClipDisabled()
+        .loadingCrossfade(items.isEmpty && loading.isLoading)
     }
 }

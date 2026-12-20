@@ -690,6 +690,7 @@ extension String {
 
 extension URL {
     private static let likedPlaylistCoverToken = "coda-liked-cover"
+    private static let playlistCardToken = "coda-playlist-card"
 
     private var localFragmentTokens: [String] {
         fragment?.split(separator: ",").map(String.init) ?? []
@@ -719,6 +720,18 @@ extension URL {
               let limit = Int(token.dropFirst(prefix.count)), limit > 0 else { return nil }
         return limit
     }
+
+    /// Only the square playlist card may trim a baked-in dark frame.
+    /// ByteDance image fragments select a decoded variant of the same disk file.
+    var playlistCardThumbnail: URL {
+        guard let limit = localImagePixelLimit, limit >= 128,
+              !isLikedPlaylistCover, !isPlaylistCardThumbnail,
+              var components = URLComponents(url: self, resolvingAgainstBaseURL: false) else { return self }
+        components.fragment = (localFragmentTokens + [Self.playlistCardToken]).joined(separator: ",")
+        return components.url ?? self
+    }
+
+    var isPlaylistCardThumbnail: Bool { localFragmentTokens.contains(Self.playlistCardToken) }
 
     var imageSourceURL: URL {
         if isLikedPlaylistCover { return removingLikedPlaylistCoverMarker.imageSourceURL }

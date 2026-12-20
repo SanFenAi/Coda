@@ -284,6 +284,16 @@ struct NowPlayingView: View {
 
     // MARK: - Layouts
 
+    private func transportRow(width: CGFloat, height: CGFloat = 64, maxGlyphScale: CGFloat = 1) -> some View {
+        #if os(iOS)
+        PlayerTransportControls(width: width, height: height, maxGlyphScale: maxGlyphScale,
+                                showsQueue: showsQueue,
+                                onQueue: toggleQueuePanel)
+        #else
+        PlayerTransportControls(width: width, height: height, maxGlyphScale: maxGlyphScale)
+        #endif
+    }
+
     private func playbackControls<Utility: View>(width: CGFloat, animated: Bool = false,
                                                  metrics: NowPlayingControlMetrics,
                                                  @ViewBuilder utility: () -> Utility) -> some View {
@@ -294,7 +304,7 @@ struct NowPlayingView: View {
             }
             Color.clear.frame(height: metrics.progressGap)
             controlLayer(animated: animated, offset: 165, showDelay: 0.05, hideDelay: 0.05) {
-                PlayerTransportControls(width: width, height: metrics.transportHeight)
+                transportRow(width: width, height: metrics.transportHeight)
             }
             if metrics.showsVolume {
                 Color.clear.frame(height: metrics.transportGap)
@@ -391,9 +401,10 @@ struct NowPlayingView: View {
         } footer: {
             VinylPlayerControls(layout: layout, ink: ink, showsRecord: record,
                                 showsLyrics: primary && vinylShowsLyrics,
-                                showsQueue: iPadPanel == .queue && playlistTrack == nil,
-                                onToggle: toggleVinylLyrics, onQueue: toggleVinylQueue,
-                                onComments: toggleVinylComments, onCollect: togglePlaylistPanel,
+                                showsQueue: showsQueue,
+                                showsComments: showsComments,
+                                onToggle: toggleVinylLyrics, onQueue: toggleQueuePanel,
+                                onComments: toggleCommentsPanel, onCollect: togglePlaylistPanel,
                                 onOpen: openTrackDestination) {
                 volumeControl(rowHeight: 32, trackHeight: 5)
             }
@@ -403,61 +414,58 @@ struct NowPlayingView: View {
         .position(x: geo.size.width / 2, y: portrait ? size.height / 2 - insets.top : geo.size.height / 2)
     }
 
-    @ViewBuilder
     private func vinylPanel(primary: Bool, ink: Color) -> some View {
-        if primary {
-            if let lyrics = player.lyrics, !lyrics.isEmpty {
-                AppleMusicLyricsColumn(lyrics: lyrics, vinylInk: ink)
-                    .id(player.currentTrack?.id)
-                    .environment(\.nowPlayingLyricsPresented, vinylShowsLyrics)
-                    .environment(\.nowPlayingFlushPanelEdges, true)
-            } else {
-                lyricsColumn
-                    .padding(18)
-                    .background(.black.opacity(0.44), in: RoundedRectangle(cornerRadius: 28))
-            }
-        } else {
-            VStack(spacing: 0) {
-                HStack {
-                    Spacer()
-                    Button {
-                        playlistTrack = nil
-                        iPadPanel = .lyrics
-                    } label: {
-                        Image(systemName: "xmark.circle.fill").font(.title2)
-                            .frame(width: 44, height: 44).contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("关闭面板")
+        let lyricsVisible = primary && vinylShowsLyrics
+        return ZStack {
+            // Keep the lyric scroll view alive across comments and queue changes.
+            Group {
+                if let lyrics = player.lyrics, !lyrics.isEmpty {
+                    AppleMusicLyricsColumn(lyrics: lyrics, vinylInk: ink)
+                        .id(player.currentTrack?.id)
+                        .environment(\.nowPlayingFlushPanelEdges, true)
+                } else {
+                    lyricsColumn
+                        .padding(18)
+                        .background(.black.opacity(0.44), in: RoundedRectangle(cornerRadius: 28))
                 }
-                playbackContentPanel(page: currentContentPage, animated: !reducePlayerMotion)
             }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 8)
-            .foregroundStyle(.white)
-            .environment(\.colorScheme, .dark)
-            .background(.black.opacity(0.71), in: RoundedRectangle(cornerRadius: 26))
-            .clipShape(RoundedRectangle(cornerRadius: 26))
+            .environment(\.nowPlayingLyricsPresented, lyricsVisible)
+            .opacity(primary ? 1 : 0)
+            .allowsHitTesting(lyricsVisible)
+            .accessibilityHidden(!lyricsVisible)
+
+            if !primary {
+                VStack(spacing: 0) {
+                    HStack {
+                        Spacer()
+                        Button {
+                            playlistTrack = nil
+                            iPadPanel = .lyrics
+                        } label: {
+                            Image(systemName: "xmark.circle.fill").font(.title2)
+                                .frame(width: 44, height: 44).contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("关闭面板")
+                    }
+                    playbackContentPanel(page: currentContentPage, animated: !reducePlayerMotion)
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
+                .foregroundStyle(.white)
+                .environment(\.colorScheme, .dark)
+                .background(.black.opacity(0.71), in: RoundedRectangle(cornerRadius: 26))
+                .clipShape(RoundedRectangle(cornerRadius: 26))
+                .transition(.opacity)
+            }
         }
+        .contentCrossfade(on: primary)
     }
 
     private func toggleVinylLyrics() {
         vinylShowsLyrics = iPadPanel == .lyrics && playlistTrack == nil ? !vinylShowsLyrics : true
         playlistTrack = nil
         iPadPanel = .lyrics
-    }
-
-    private func toggleVinylQueue() {
-        iPadPanel = iPadPanel == .queue && playlistTrack == nil ? .lyrics : .queue
-        playlistTrack = nil
-    }
-
-    private func toggleVinylComments() {
-        if let track = player.currentTrack, iPadComments?.trackID != track.id {
-            iPadComments = SongCommentsStore(track: track)
-        }
-        iPadPanel = iPadPanel == .comments && playlistTrack == nil ? .lyrics : .comments
-        playlistTrack = nil
     }
 
     private func portraitLayout(size: CGSize) -> some View {
@@ -846,18 +854,8 @@ struct NowPlayingView: View {
                 .layoutPriority(-1)
             Spacer(minLength: 12)
             HStack(spacing: Theme.Spacing.small) {
-                iPadPanelButton("text.bubble", label: "歌曲评论", selected: iPadPanel == .comments && playlistTrack == nil) {
-                    if let track = player.currentTrack, iPadComments?.trackID != track.id {
-                        iPadComments = SongCommentsStore(track: track)
-                    }
-                    iPadPanel = iPadPanel == .comments && playlistTrack == nil ? .lyrics : .comments
-                    playlistTrack = nil
-                }
-                .disabled(player.currentTrack == nil)
-                iPadPanelButton("list.bullet", label: "待播清单", selected: iPadPanel == .queue && playlistTrack == nil) {
-                    iPadPanel = iPadPanel == .queue && playlistTrack == nil ? .lyrics : .queue
-                    playlistTrack = nil
-                }
+                iPadPanelButton("text.bubble", label: "歌曲评论", selected: showsComments, action: toggleCommentsPanel)
+                    .disabled(player.currentTrack == nil)
                 iPadPanelButton("quote.bubble", label: "歌词",
                                 selected: iPadPanel == .lyrics && playlistTrack == nil
                                     && (!allowsArtwork || showsSingleColumnLyrics)) {
@@ -886,6 +884,23 @@ struct NowPlayingView: View {
 
     #endif
 
+    private var showsComments: Bool { iPadPanel == .comments && playlistTrack == nil }
+    private var showsQueue: Bool { iPadPanel == .queue && playlistTrack == nil }
+
+    private func toggleQueuePanel() {
+        iPadPanel = showsQueue ? .lyrics : .queue
+        playlistTrack = nil
+    }
+
+    private func toggleCommentsPanel() {
+        guard let track = player.currentTrack else { return }
+        if !showsComments && iPadComments?.trackID != track.id {
+            iPadComments = SongCommentsStore(track: track)
+        }
+        iPadPanel = showsComments ? .lyrics : .comments
+        playlistTrack = nil
+    }
+
     private var currentContentPage: NowPlayingContentPage {
         if let playlistTrack { return .playlist(playlistTrack) }
         switch iPadPanel {
@@ -899,8 +914,7 @@ struct NowPlayingView: View {
         playbackContentPanel(page: currentContentPage, animated: true)
     }
 
-    /// Shows exactly one page. Only the outgoing and incoming pages take part
-    /// in a switch; nothing else is mounted underneath.
+    /// Only the outgoing and incoming pages of the active panel take part in its transition.
     private func playbackContentPanel(page: NowPlayingContentPage, animated: Bool) -> some View {
         ZStack {
             switch page {
@@ -924,7 +938,7 @@ struct NowPlayingView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(animated ? .easeInOut(duration: 0.24) : nil, value: page)
+        .animation(animated && !reducePlayerMotion ? AppAnimation.groupSwitch : nil, value: page)
     }
 
     @ViewBuilder
@@ -1102,28 +1116,21 @@ struct NowPlayingView: View {
 
     private func playbackPanelButtons(singleColumn: Bool = false) -> some View {
         HStack(spacing: Theme.Spacing.small) {
-                iPadPanelButton("text.bubble", label: "歌曲评论", selected: iPadPanel == .comments && playlistTrack == nil) {
-                    if let track = player.currentTrack, iPadComments?.trackID != track.id {
-                        iPadComments = SongCommentsStore(track: track)
-                    }
-                    iPadPanel = iPadPanel == .comments && playlistTrack == nil ? .lyrics : .comments
-                    playlistTrack = nil
-                }
+            iPadPanelButton("text.bubble", label: "歌曲评论", selected: showsComments, action: toggleCommentsPanel)
                 .disabled(player.currentTrack == nil)
-                iPadPanelButton("list.bullet", label: "播放队列", selected: iPadPanel == .queue && playlistTrack == nil) {
-                    iPadPanel = iPadPanel == .queue && playlistTrack == nil ? .lyrics : .queue
-                    playlistTrack = nil
-                }
-                iPadPanelButton("quote.bubble", label: "歌词", selected: lyricsPanelSelected(singleColumn: singleColumn)) {
-                    #if os(macOS)
-                    // A second tap returns the single-column player to its large artwork.
-                    showLyricsOnMobile = singleColumn ? !lyricsPanelSelected(singleColumn: true) : true
-                    #else
-                    showLyricsOnMobile = true
-                    #endif
-                    playlistTrack = nil
-                    iPadPanel = .lyrics
-                }
+            #if os(macOS)
+            iPadPanelButton("list.bullet", label: "播放队列", selected: showsQueue, action: toggleQueuePanel)
+            #endif
+            iPadPanelButton("quote.bubble", label: "歌词", selected: lyricsPanelSelected(singleColumn: singleColumn)) {
+                #if os(macOS)
+                // A second tap returns the single-column player to its large artwork.
+                showLyricsOnMobile = singleColumn ? !lyricsPanelSelected(singleColumn: true) : true
+                #else
+                showLyricsOnMobile = true
+                #endif
+                playlistTrack = nil
+                iPadPanel = .lyrics
+            }
         }
     }
 
@@ -1235,8 +1242,7 @@ struct NowPlayingView: View {
                 NowPlayingScrubber(showsRemainingTime: true, rowHeight: plan.progressHeight,
                                    trackHeight: trackHeight)
                     .padding(.bottom, plan.progressGap)
-                PlayerTransportControls(width: controlsWidth, height: plan.transportHeight,
-                                        maxGlyphScale: plan.scale)
+                transportRow(width: controlsWidth, height: plan.transportHeight, maxGlyphScale: plan.scale)
                 if plan.showsVolume {
                     volumeControl(rowHeight: plan.volumeHeight, trackHeight: trackHeight)
                         .padding(.top, plan.transportGap)
@@ -1307,7 +1313,7 @@ struct NowPlayingView: View {
             NowPlayingScrubber(showsRemainingTime: true, rowHeight: metrics.progressHeight,
                                trackHeight: metrics.trackHeight)
                 .frame(width: width)
-            PlayerTransportControls(width: width)
+            transportRow(width: width)
             if metrics.showsVolume {
                 volumeControl(rowHeight: metrics.volumeHeight, trackHeight: metrics.trackHeight)
             }
@@ -1666,7 +1672,7 @@ struct NowPlayingTrackMoreMenu: View {
     var compactButtonSize: CGFloat? = nil
     var onAddToPlaylist: (() -> Void)? = nil
     var onOpenDestination: ((Destination) -> Void)? = nil
-    var onVinylComments: (() -> Void)? = nil
+    var isVinyl = false
     @EnvironmentObject private var account: AccountStore
     @ObservedObject private var mode = AggregateMode.shared
 
@@ -1724,7 +1730,7 @@ struct NowPlayingTrackMoreMenu: View {
         }
         .menuOrder(.fixed)
         .tint(tint)
-        .preferredColorScheme(onVinylComments == nil ? .dark : nil)
+        .preferredColorScheme(isVinyl ? nil : .dark)
         .buttonStyle(.pressable)
         .frame(width: 44, height: 44)
         .contentShape(Rectangle())
@@ -1756,9 +1762,8 @@ struct NowPlayingTrackMoreMenu: View {
     @ViewBuilder
     private var portraitMenuContents: some View {
         #if os(iOS)
-        if let onVinylComments {
-            VinylMenuItems(comments: onVinylComments, collect: onAddToPlaylist)
-            Divider()
+        if isVinyl {
+            Section { VinylMenuItems(collect: onAddToPlaylist) }
         }
         #endif
         if showsPlaybackControls {
@@ -1774,18 +1779,22 @@ struct NowPlayingTrackMoreMenu: View {
         SleepTimerMenu(player: player)
         #endif
         Divider()
-        if track.album.id != 0 {
+        // The player links artists directly in the subtitle. Vinyl also links the album.
+        if let onOpenDestination, track.album.id != 0, !isVinyl || track.album.name.isEmpty {
             let album = track.album
-            Button { onOpenDestination?(.album(album.id)) } label: {
+            Button { onOpenDestination(.album(album.id)) } label: {
                 Label("前往专辑：" + album.name, systemImage: "music.note.list")
             }
+            Divider()
         }
+        #if os(macOS)
         Menu {
             ForEach(track.artists.filter { $0.id != 0 }) { artist in
                 Button(artist.name) { onOpenDestination?(.artist(artist.id)) }
             }
         } label: { Label("前往歌手", systemImage: "music.mic") }
         Divider()
+        #endif
         if let url = track.musicShareURL {
             ShareLink(item: url) { Label("分享", systemImage: "square.and.arrow.up") }
         }
@@ -1834,23 +1843,26 @@ struct NowPlayingTrackMoreMenu: View {
             Button { player.cycleQueueOrder() } label: {
                 Label(player.queueOrder.controlHelp, systemImage: player.queueOrder.symbolName)
             }
-            #else
-            Toggle(isOn: Binding(get: { player.shuffleEnabled }, set: { _ in player.toggleShuffle() })) {
-                Label("随机播放", systemImage: "shuffle")
-            }
-            #endif
             Button { player.cycleRepeatMode() } label: {
                 Label(player.repeatMode == .one ? "单曲循环" : (player.repeatMode == .off ? "循环关闭" : "列表循环"),
                       systemImage: player.repeatMode == .one ? "repeat.1" : "repeat")
             }
+            #else
+            let next = player.playbackCycleMode?.next ?? .loop
+            Button { player.cyclePlaybackMode() } label: {
+                Label("切换到\(next.title)", systemImage: next.icon)
+            }
+            #endif
         }
         #if os(iOS)
-        Button {
-            player.activePanel = player.activePanel == .queue ? nil : .queue
-        } label: {
-            Label("播放列表", systemImage: "list.bullet")
+        if showsPlaybackPanels {
+            Button {
+                player.activePanel = player.activePanel == .queue ? nil : .queue
+            } label: {
+                Label("播放列表", systemImage: "list.bullet")
+            }
+            .disabled(player.isFMMode)
         }
-        .disabled(player.isFMMode)
         #endif
     }
 
@@ -2040,7 +2052,7 @@ struct NowPlayingScrubber: View {
         // Keep quality controls outside the seek gesture's subtree.
         .overlay(alignment: .bottom) {
             if showsQualityControl {
-                NowPlayingQualityControl(visibleFrame: $qualityBadgeFrame)
+                NowPlayingQualityControl(visibleFrame: $qualityBadgeFrame, ink: tint)
                     .frame(width: NowPlayingQualityControl.slotSize.width,
                            height: NowPlayingQualityControl.slotSize.height)
             }

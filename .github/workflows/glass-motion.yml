@@ -34,7 +34,7 @@ jobs:
             -configuration Release -destination 'generic/platform=iOS' \
             -derivedDataPath "$RUNNER_TEMP/coda-dd" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-            MARKETING_VERSION=0.1.7 CURRENT_PROJECT_VERSION=110 ENABLE_DEBUG_DYLIB=NO build -quiet
+            MARKETING_VERSION=0.1.7 CURRENT_PROJECT_VERSION=111 ENABLE_DEBUG_DYLIB=NO build -quiet
           app="$RUNNER_TEMP/coda-dd/Build/Products/Release-iphoneos/CodaIOS.app"
           plutil -lint "$app/Info.plist"
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
@@ -49,7 +49,7 @@ jobs:
           stage="$(mktemp -d)"
           mkdir -p "$stage/Payload" dist
           ditto "$app" "$stage/Payload/CodaIOS.app"
-          ipa="$GITHUB_WORKSPACE/dist/Coda-Glass-0.1.7-110-unsigned.ipa"
+          ipa="$GITHUB_WORKSPACE/dist/Coda-Glass-0.1.7-111-unsigned.ipa"
           (cd "$stage" && zip -qry "$ipa" Payload)
           unzip -tq "$ipa"
           shasum -a 256 "$ipa" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -57,7 +57,7 @@ jobs:
       - name: Save unsigned IPA
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Coda-Glass-iOS-110
+          name: Coda-Glass-iOS-111
           path: dist/*.ipa
           if-no-files-found: error
           compression-level: 0
@@ -78,7 +78,7 @@ jobs:
             export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
           fi
           xcodebuild -version
-          swift test --filter 'MotionCoverTests|GlassPlayerTests|NowPlayingSplitColumnPlanTests' > "$RUNNER_TEMP/swift-test.log" 2>&1 || {
+          swift test --filter 'MotionCoverTests|GlassPlayerTests|NowPlayingSplitColumnPlanTests|SearchRefreshTests|ImageThumbnailTests|PlaylistArtworkTests' > "$RUNNER_TEMP/swift-test.log" 2>&1 || {
             grep -E 'error:|failed|Issue recorded' "$RUNNER_TEMP/swift-test.log" | sort -u | head -80 || true
             tail -35 "$RUNNER_TEMP/swift-test.log"
             exit 1

@@ -133,10 +133,12 @@ struct AppleMusicLyricsColumn: View {
                                 fontSize: fontSize,
                                 viewportHeight: viewport.size.height, vinylInk: vinylInk
                             ) {
+                                guard let target = LyricSeekTarget.time(for: line, at: index, in: player.lyrics,
+                                                                       offset: player.lyricsTimeOffset) else { return }
                                 seekFeedback = LyricSeekFeedback(
                                     index: index, revision: cursor.seekRevision &+ 1
                                 )
-                                player.seek(to: line.time - player.lyricsTimeOffset)
+                                player.seek(to: target)
                                 isUserScrolling = false
                                 follow(index, proxy: proxy, height: viewport.size.height, animated: true, isManualSeek: true)
                             }
@@ -641,6 +643,18 @@ private struct LyricScrollPosition: ViewModifier {
 }
 #endif
 
+/// A source change can replace the text at the same list position between
+/// a gesture starting and its action running. Reject that stale target.
+enum LyricSeekTarget {
+    static func time(for line: LyricLine, at index: Int, in lyrics: ParsedLyrics?,
+                     offset: TimeInterval) -> TimeInterval? {
+        guard let lyrics, !lyrics.isInstrumental, lyrics.lines.indices.contains(index),
+              lyrics.lines[index] == line else { return nil }
+        let target = line.time - offset
+        return target.isFinite ? max(0, target) : nil
+    }
+}
+
 private struct LyricSeekFeedback {
     let id = UUID()
     let index: Int
@@ -934,13 +948,48 @@ private struct AppleMusicLyricRow: View, Equatable {
             .animation(reduceMotion || blurGate.suppressed ? nil : .timingCurve(0.33, 0, 0.2, 0.1, duration: 0.12), value: blur)
             .contentShape(Rectangle())
         }
+        #if os(iOS)
+        .buttonStyle(LyricDoubleTapStyle(isSeekTarget: isSeekTarget, ink: vinylInk ?? .white))
+        .accessibilityHint("双击跳转到这句歌词")
+        #else
         .buttonStyle(LyricPressButtonStyle(isSeekTarget: isSeekTarget))
-        .accessibilityAddTraits(isActive ? [.isSelected] : [])
         .accessibilityHint("跳转到这句歌词")
+        #endif
+        .accessibilityAddTraits(isActive ? [.isSelected] : [])
         .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: isBrowsing)
     }
 }
 
+#if os(iOS)
+/// A separate native recognizer per row keeps taps on different lyrics from
+/// combining. The primitive style replaces the button's single-touch action.
+private struct LyricDoubleTapStyle: PrimitiveButtonStyle {
+    let isSeekTarget: Bool
+    let ink: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(ink.opacity(isSeekTarget ? 0.12 : 0))
+                    .padding(.vertical, -6)
+                    .allowsHitTesting(false)
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: isSeekTarget)
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) {
+                if enabled { configuration.trigger() }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction {
+                if enabled { configuration.trigger() }
+            }
+    }
+}
+#else
 /// Button's native pressed state yields to scroll gestures and supports
 /// keyboard/VoiceOver activation without a competing drag recognizer.
 private struct LyricPressButtonStyle: ButtonStyle {
@@ -965,5 +1014,6 @@ private struct LyricPressButtonStyle: ButtonStyle {
             .animation(reduceMotion ? nil : .easeOut(duration: 0.28), value: isSeekTarget)
     }
 }
+#endif
 
 

@@ -72,6 +72,72 @@ struct ImageThumbnailTests {
         #expect(url.query == "param=96y96")
     }
 
+    @Test func playlistCardFrameIsLocalToLargeQishuiThumbnails() throws {
+        let url = "https://p3-luna.douyinpic.com/img/cover.png?token=abc%2B123&size=960"
+        let regular = try #require(url.resizedImageURL(384))
+        let card = regular.playlistCardThumbnail
+        #expect(card != regular)
+        #expect(card.playlistCardThumbnail == card)
+        #expect(card.imageSourceURL.absoluteString == url)
+        #expect(card.localImagePixelLimit == 384)
+        #expect(!regular.isPlaylistCardThumbnail)
+        let small = try #require(url.resizedImageURL(64))
+        #expect(small.playlistCardThumbnail == small)
+        let liked = regular.markedAsLikedPlaylistCover
+        #expect(liked.playlistCardThumbnail == liked)
+        let other = try #require(cover.resizedImageURL(384))
+        #expect(other.playlistCardThumbnail == other)
+    }
+
+    private func sampleCover(x: Int, y: Int, width: Int, height: Int, shade: CGFloat = 1) throws -> CGImage {
+        let context = try #require(CGContext(data: nil, width: 384, height: 384, bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 384, height: 384))
+        context.setFillColor(CGColor(gray: shade, alpha: 1))
+        context.fill(CGRect(x: x, y: y, width: width, height: height))
+        return try #require(context.makeImage())
+    }
+
+    @Test func onlyNarrowFourSidedFramesAreTrimmed() throws {
+        let framed = try sampleCover(x: 15, y: 12, width: 354, height: 360)
+        let trimmed = try #require(ImageCache.trimmingPlaylistFrame(framed))
+        #expect(trimmed.width == trimmed.height)
+        #expect(trimmed.width <= 354 && trimmed.width >= 336)
+        #expect(framed.width == 384)
+        #expect(ImageCache.trimmingPlaylistFrame(trimmed) == nil)
+        let unframed = try sampleCover(x: 0, y: 0, width: 384, height: 384)
+        let dark = try sampleCover(x: 12, y: 12, width: 360, height: 360, shade: 0.08)
+        let asymmetric = try sampleCover(x: 6, y: 18, width: 372, height: 348)
+        let letterbox = try sampleCover(x: 0, y: 12, width: 384, height: 360)
+        let thick = try sampleCover(x: 36, y: 36, width: 312, height: 312)
+        for original in [unframed, dark, asymmetric, letterbox, thick] {
+            #expect(ImageCache.trimmingPlaylistFrame(original) == nil)
+        }
+    }
+
+    @Test func framedPlaylistCardKeepsOriginalPixelsInTheSharedDiskFile() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let raw = try #require("https://p3-luna.douyinpic.com/img/cover.png".resizedImageURL(384))
+        let card = raw.playlistCardThumbnail
+        let data = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, try sampleCover(x: 15, y: 12, width: 354, height: 360), nil)
+        #expect(CGImageDestinationFinalize(destination))
+        try seed(data as Data, url: raw.imageSourceURL, root: root)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ThumbnailFailureProtocol.self]
+        let cache = ImageCache(directory: root, session: URLSession(configuration: config), offlineArtwork: { _ in nil })
+        let trimmed = try #require(await cache.image(for: card))
+        let untrimmed = try #require(await cache.image(for: raw))
+        #expect(try cgImage(trimmed).width < 384)
+        #expect(try cgImage(untrimmed).width == 384)
+        #expect(cache.cachedImage(for: card) === trimmed)
+        #expect(cache.cachedImage(for: raw) === untrimmed)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).count == 1)
+    }
+
     #if os(macOS)
     @Test func qishuiThumbnailsReuseOriginalDiskCacheWithoutChangingTheCDNRequest() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

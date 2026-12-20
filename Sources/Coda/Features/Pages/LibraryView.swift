@@ -49,6 +49,9 @@ struct LibraryView: View {
                         }
                     }
             }
+            #if os(iOS)
+            .tint(Theme.settingsAccent)
+            #endif
             .modifier(SettingsDestinationRouting { destination in
                 showSettings = false
                 openDestination(destination)
@@ -73,7 +76,7 @@ struct LibraryView: View {
             VStack(alignment: .leading, spacing: Theme.Spacing.section) {
                 // The section spacing, then the account header's top padding.
                 AppTabRootTitleHeader(pageGapBelow: Theme.Spacing.section + Theme.Spacing.component)
-                accountHeader
+                accountHeader(entries)
                     .padding(.horizontal, phoneLayout.contentInset)
                     .padding(.top, Theme.Spacing.component)
                 #if os(iOS)
@@ -87,14 +90,14 @@ struct LibraryView: View {
     }
 
     @ViewBuilder
-    private var accountHeader: some View {
+    private func accountHeader(_ entries: [LibraryAccountEntry]) -> some View {
         #if os(iOS)
-        GlassLibraryHeader(entries: LibraryAccountEntry.enabled,
+        GlassLibraryHeader(entries: entries,
                            onLogin: { showLogin = true },
                            onCloud: { openPhoneShortcut(.cloud) }, extras: profileExtras)
         #else
         LibraryAccountHeader(
-            entries: LibraryAccountEntry.enabled,
+            entries: entries,
             hasCloud: aggregate.hasCloud,
             onLogin: { showLogin = true },
             onCloud: { openPhoneShortcut(.cloud) },

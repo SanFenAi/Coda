@@ -8,6 +8,7 @@ struct VinylPlayerControls<Volume: View>: View {
     let showsRecord: Bool
     let showsLyrics: Bool
     let showsQueue: Bool
+    let showsComments: Bool
     let onToggle: () -> Void
     let onQueue: () -> Void
     let onComments: () -> Void
@@ -29,7 +30,7 @@ struct VinylPlayerControls<Volume: View>: View {
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.19), value: showsRecord)
             metadata.frame(height: 56)
             NowPlayingScrubber(showsRemainingTime: true, rowHeight: 48, trackHeight: 6,
-                               tint: ink, showsQualityControl: false)
+                               tint: ink, showsQualityControl: true)
             transport
             if layout.showsVolume {
                 volume().frame(height: layout.volumeHeight)
@@ -58,10 +59,13 @@ struct VinylPlayerControls<Volume: View>: View {
             .clipped()
             .padding(.trailing, 8)
             if let track = player.currentTrack {
+                let provider = account.provider(for: track)
+                // On some platforms the heart already opens the playlist picker.
+                let needsCollect = provider.supportsFavoriteChanges && provider.supports(.playlistTrackAddition)
                 heart(track)
                 NowPlayingTrackMoreMenu(track: track, tint: ink, compactButtonSize: 32,
-                                        onAddToPlaylist: onCollect, onOpenDestination: onOpen,
-                                        onVinylComments: onComments)
+                                        onAddToPlaylist: needsCollect ? onCollect : nil,
+                                        onOpenDestination: onOpen, isVinyl: true)
                     .background(Circle().fill(ink.opacity(0.09)).frame(width: 32, height: 32))
             }
         }
@@ -87,7 +91,7 @@ struct VinylPlayerControls<Volume: View>: View {
         }
         .disabled(!provider.supportsFavoriteChanges && !provider.supports(.playlistTrackAddition))
         .buttonStyle(.pressable)
-        .accessibilityLabel(liked ? "取消喜欢" : "喜欢")
+        .accessibilityLabel(provider.supportsFavoriteChanges ? (liked ? "取消喜欢" : "喜欢") : "添加到歌单")
     }
 
     private var transport: some View {
@@ -95,11 +99,7 @@ struct VinylPlayerControls<Volume: View>: View {
         let h = layout.transportHeight
         let scale = min(1, layout.width / 315)
         return HStack(spacing: 0) {
-            PlayerTransportButton(icon: player.isFMMode ? "trash" : (player.repeatMode == .one ? "repeat.1" : "repeat"),
-                                  label: player.isFMMode ? "不喜欢" : "循环模式", size: 17, width: w,
-                                  tint: ink, height: h, active: !player.isFMMode && player.repeatMode != .off) {
-                if player.isFMMode { player.fmTrash() } else { player.cycleRepeatMode() }
-            }
+            PlaybackModeButton(size: 17, width: w, height: h, tint: ink)
             PlayerTransportButton(icon: "backward.fill", label: "上一首", size: 27 * scale, width: w,
                                   tint: ink, height: h, disabled: player.isFMMode, action: player.previous)
             PlayerPlayPauseButton(isPlaying: player.isPlaying, isLoading: player.showsPlaybackLoading,
@@ -125,8 +125,20 @@ struct VinylPlayerControls<Volume: View>: View {
             .accessibilityLabel(showsLyrics ? "显示黑胶唱片" : "显示歌词")
             .accessibilityIdentifier("portraitLyricsToggle")
             .frame(maxWidth: .infinity)
-            SleepTimerMenu(player: player, vinylInk: ink)
-                .frame(maxWidth: .infinity)
+            Button(action: onComments) {
+                Image(systemName: showsComments ? "text.bubble.fill" : "text.bubble")
+                    .font(.system(size: 21, weight: .medium))
+                    .foregroundStyle(ink)
+                    .frame(width: 52, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.pressable)
+            .disabled(!player.hasCurrentTrack)
+            .animation(reduceMotion ? nil : AppAnimation.quick, value: showsComments)
+            .accessibilityLabel("歌曲评论")
+            .accessibilityValue(showsComments ? "已展开" : "已收起")
+            .accessibilityIdentifier("vinylCommentsToggle")
+            .frame(maxWidth: .infinity)
             CurrentPlaybackDeviceButton(showsName: false, tint: ink, iconSize: 21, controlWidth: 52,
                                         iconHorizontalOffset: 0, usesAirPlaySymbol: true)
                 .frame(maxWidth: .infinity)
@@ -137,23 +149,13 @@ struct VinylPlayerControls<Volume: View>: View {
 }
 
 struct VinylMenuItems: View {
-    let comments: () -> Void
     let collect: (() -> Void)?
     @EnvironmentObject private var player: PlayerService
     @EnvironmentObject private var settings: SettingsManager
 
     var body: some View {
-        Button(action: comments) { Label("歌曲评论", systemImage: "text.bubble") }
         if let collect {
             Button(action: collect) { Label("添加到歌单", systemImage: "text.badge.plus") }
-        }
-        Button { NowPlayingQualityControl.open(player: player) } label: {
-            Label("音源与音质", systemImage: "waveform")
-        }
-        if !player.isFMMode {
-            Toggle(isOn: Binding(get: { player.shuffleEnabled }, set: { _ in player.toggleShuffle() })) {
-                Label("随机播放", systemImage: "shuffle")
-            }
         }
         if player.lyrics?.lines.contains(where: { $0.translation?.isEmpty == false }) == true {
             Toggle("歌词翻译", isOn: $settings.showLyricsTranslation)

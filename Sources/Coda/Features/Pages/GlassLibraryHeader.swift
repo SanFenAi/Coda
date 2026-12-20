@@ -7,6 +7,7 @@ struct GlassLibraryHeader: View {
     @EnvironmentObject private var account: AccountStore
     @Environment(\.openDestination) private var openDestination
     @ObservedObject private var mode = AggregateMode.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let entries: [LibraryAccountEntry]
     let onLogin: () -> Void
     let onCloud: () -> Void
@@ -85,7 +86,7 @@ struct GlassLibraryHeader: View {
                         .padding(.vertical, 5)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableButtonStyle(pressScale: reduceMotion ? 1 : 0.96))
                     .accessibilityLabel(Text(verbatim: provider.name + " " + (entry?.nickname ?? String(localized: "登录"))))
                 }
             }.frame(minWidth: available)

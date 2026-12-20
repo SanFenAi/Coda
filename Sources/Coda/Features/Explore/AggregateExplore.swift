@@ -24,14 +24,16 @@ struct ExploreCategory: Identifiable, Equatable {
             ((provider.platform as? any PlatformExplore)?.exploreShelves ?? []).map { (provider, $0) }
         }
         var result: [ExploreCategory] = []
+        var indices: [String: Int] = [:]
         for tier in [ExploreTier.recommended, .popular, .curated, .styles] {
             for (provider, shelf) in shelves where shelf.tier == tier {
                 let title = aliases[shelf.title] ?? shelf.title
                 let source = Source(provider: provider, feed: shelf.feed)
-                if let index = result.firstIndex(where: { $0.title == title }) {
+                if let index = indices[title] {
                     // Two of one platform's kinds may share a name here; the first one stands.
                     if !result[index].sources.contains(where: { $0.provider == provider }) { result[index].sources.append(source) }
                 } else {
+                    indices[title] = result.count
                     result.append(.init(title: title, sources: [source]))
                 }
             }
@@ -46,7 +48,8 @@ final class ExploreCatalog: ObservableObject {
     static let shared = ExploreCatalog()
     /// Changes when a platform's categories arrive.
     @Published private var revision = 0
-    private let gate = PanelRefreshGate()
+    // A gate retains one successful key. Keep each platform's refresh independent.
+    private var gates: [MusicProvider: PanelRefreshGate] = [:]
 
     /// Guests browse the platform they chose.
     static var providers: [MusicProvider] {
@@ -62,8 +65,12 @@ final class ExploreCatalog: ObservableObject {
     /// Without the answer a platform still takes part in 「推荐歌单」; the next visit asks again.
     func load() async {
         for provider in Self.providers {
-            guard let explore = provider.platform as? any PlatformExplore,
-                  let ticket = gate.begin(key: provider.rawValue, lifetime: 3600) else { continue }
+            guard !Task.isCancelled else { return }
+            guard let explore = provider.platform as? any PlatformExplore else { continue }
+            let gate = gates[provider] ?? PanelRefreshGate()
+            gates[provider] = gate
+            let key = "\(provider.rawValue):\(AggregateMode.shared.userID(of: provider) ?? ""):\(MusicProviderContext.shared.ticket)"
+            guard let ticket = gate.begin(key: key, lifetime: 3600) else { continue }
             await Task {
                 let changed = await MusicProviderContext.scope(provider) { await explore.refreshExploreShelves() }
                 if changed == true, gate.accepts(ticket) { revision += 1 }

@@ -681,33 +681,27 @@ final class PlayerChromeState: ObservableObject {
 /// floating player bar.
 struct PlayerClearanceSpacer: View {
     @Environment(\.compactWindowLayout) private var compactWindowLayout
+    #if os(iOS)
+    @Environment(\.phoneLandscapeChrome) private var landscape
+    @Environment(\.phoneDockEditing) private var editing
     @ObservedObject private var player = PlayerChromeState.shared
+    #endif
+
+    private var clearance: CGFloat {
+        guard !compactWindowLayout else { return Theme.Layout.scrollBreathingMargin }
+        #if os(iOS)
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return Theme.Layout.scrollBreathingMargin }
+        return PhoneDockLayout.scrollClearance(hasTrack: player.hasCurrentTrack, editing: editing,
+                                               landscape: landscape, bottomMargin: PhoneDockLayout.bottomMargin)
+        #else
+        return LandscapeChromeBar.clearance + Theme.Layout.scrollBreathingMargin
+        #endif
+    }
 
     var body: some View {
-        if compactWindowLayout {
-            Color.clear.frame(height: Theme.Layout.scrollBreathingMargin)
-        } else {
-        #if os(iOS)
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            Color.clear.frame(height: Theme.Layout.scrollBreathingMargin)
-        } else if #available(iOS 26.0, *) {
-            // The phone dock reserves its actual height with a safe area inset.
-            Color.clear.frame(height: Theme.Layout.scrollBreathingMargin)
-        } else {
-            // On iOS < 26, the phone dock floats above content and requires
-            // explicit bottom clearance.
-            Color.clear.frame(
-                height: player.hasCurrentTrack
-                    ? Theme.Layout.FloatingChrome.fullChromeClearance
-                    : Theme.Layout.FloatingChrome.tabBarClearance
-            )
-        }
-        #else
-        Color.clear.frame(
-            height: LandscapeChromeBar.clearance + Theme.Layout.scrollBreathingMargin
-        )
-        #endif
-        }
+        Color.clear.frame(height: clearance)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 

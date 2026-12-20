@@ -137,7 +137,8 @@ private struct ExploreCategoryShelf: View {
     }
 
     private var pageLoading: HorizontalPageLoading {
-        .init(hasMore: model.hasMore, isLoading: model.isLoading, error: model.errorMessage,
+        // Reserve both rows even before the first refresh task starts.
+        .init(hasMore: model.hasMore, isLoading: model.isLoading || !model.isSettled, error: model.errorMessage,
               loadMore: { await model.loadMore() }, revision: model.revision)
     }
 }

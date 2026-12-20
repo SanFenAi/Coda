@@ -332,7 +332,7 @@ struct CoverCardBody: View {
                         CoverInfoBadge(provider: badge, text: badgeLabel)
                             .padding(Theme.Spacing.small)
                     } else if let badge {
-                        CoverPlatformMarks(providers: [badge])
+                        CoverPlatformMarks(providers: [badge], backdropOpacity: 0.45)
                     }
                 }
                 // One bitmap per cover instead of a masked layer stack; the

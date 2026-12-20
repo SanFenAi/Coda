@@ -70,6 +70,16 @@ enum WindowLayout {
 }
 
 
+/// Dragging previews an item. Only release can change the navigation stack.
+enum DockTabDrag {
+    static func target(x: CGFloat, translation: CGSize, cellWidth: CGFloat, count: Int) -> Int? {
+        let dx = abs(translation.width)
+        guard count > 0, cellWidth > 0, cellWidth.isFinite, x.isFinite,
+              dx >= 8, dx > abs(translation.height) else { return nil }
+        return Int(min(CGFloat(count - 1), max(0, x / cellWidth)))
+    }
+}
+
 /// A separate phone search button can own selection outside this capsule.
 struct GlassTabBar: View {
     struct Item: Identifiable {
@@ -88,15 +98,14 @@ struct GlassTabBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Finger x (in content space) while actively dragging the pill; nil at rest.
-    @State private var dragX: CGFloat?
-    @State private var isDragging = false
+    @GestureState private var dragX: CGFloat? = nil
 
     private let innerInset: CGFloat = 4
     private var contentHeight: CGFloat {
         insidePhoneDock ? PhoneDockLayout.barHeight - 2 * innerInset : 56
     }
-    private var settle: Animation {
-        reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.35, dampingFraction: 0.82)
+    private var settle: Animation? {
+        reduceMotion ? nil : .spring(response: 0.29, dampingFraction: 0.89)
     }
 
     @ViewBuilder var body: some View {
@@ -113,22 +122,24 @@ struct GlassTabBar: View {
             let cellW = max(geo.size.width, 1) / CGFloat(count)
             let selectedIndex = items.firstIndex { $0.tab == selection }
             let restX = cellW * (CGFloat(selectedIndex ?? 0) + 0.5)
-            let pillX = isDragging
-                ? min(max(dragX ?? restX, cellW / 2), geo.size.width - cellW / 2)
-                : restX
+            let pillX = min(max(dragX ?? restX, cellW / 2), cellW * (CGFloat(count) - 0.5))
+            let preview = dragX == nil ? selectedIndex : Int(pillX / cellW)
 
             ZStack(alignment: .leading) {
                 selectionPill
                     .frame(width: max(0, cellW - (insidePhoneDock ? 0 : 8)), height: contentHeight)
                     .position(x: pillX, y: geo.size.height / 2)
                     .opacity(selectedIndex == nil ? 0 : 1)
+                    .animation(dragX == nil ? settle : nil, value: selection)
+                    .animation(dragX == nil ? settle : nil, value: dragX == nil)
+                    .allowsHitTesting(false)
 
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                     Button {
                         if selection == item.tab { onReselect(item.tab) }
-                        else { withAnimation(settle) { selection = item.tab } }
+                        else { selection = item.tab }
                     } label: {
-                        itemLabel(item)
+                        itemLabel(item, highlighted: preview == index)
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(selection == item.tab ? .isSelected : [])
@@ -137,40 +148,37 @@ struct GlassTabBar: View {
                 }
             }
             .contentShape(Rectangle())
-            .simultaneousGesture(dragGesture(cellW: cellW, count: count))
+            .highPriorityGesture(dragGesture(cellW: cellW))
         }
         .frame(height: contentHeight)
         .padding(innerInset)
         .blocksTouchPassThrough(in: Capsule())
     }
 
-    private func itemLabel(_ item: GlassTabBar.Item) -> some View {
-        TabBarItemLabel(title: Text(item.title), icon: item.icon, isSelected: selection == item.tab,
+    private func itemLabel(_ item: GlassTabBar.Item, highlighted: Bool) -> some View {
+        TabBarItemLabel(title: Text(item.title), icon: item.icon, isSelected: highlighted,
                         selectionTint: insidePhoneDock ? .blue : Theme.accent)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: highlighted)
     }
 
     private var selectionPill: some View { TabSelectionPill() }
 
-    private func index(for x: CGFloat, cellW: CGFloat, count: Int) -> Int {
-        min(max(Int(x / cellW), 0), count - 1)
-    }
-
-    private func dragGesture(cellW: CGFloat, count: Int) -> some Gesture {
+    private func dragGesture(cellW: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 8)
-            .onChanged { value in
-                // Wait for a clear horizontal intent before "lifting" the pill,
-                // so a plain tap slides rather than teleporting to the finger.
-                guard abs(value.translation.width) > abs(value.translation.height), !items.isEmpty else { return }
-                if !isDragging && abs(value.translation.width) < 8 { return }
-                isDragging = true
-                dragX = value.location.x
-                let tab = items[index(for: value.location.x, cellW: cellW, count: count)].tab
-                if tab != selection { selection = tab }   // live switch, pill tracks finger
+            .updating($dragX) { value, x, transaction in
+                transaction.animation = nil
+                guard DockTabDrag.target(x: value.location.x, translation: value.translation,
+                                         cellWidth: cellW, count: items.count) != nil else {
+                    x = nil
+                    return
+                }
+                x = value.location.x
             }
             .onEnded { value in
-                guard isDragging, !items.isEmpty else { return }
-                let tab = items[index(for: value.location.x, cellW: cellW, count: count)].tab
-                withAnimation(settle) { selection = tab; dragX = nil; isDragging = false }
+                guard let index = DockTabDrag.target(x: value.location.x, translation: value.translation,
+                                                     cellWidth: cellW, count: items.count) else { return }
+                let tab = items[index].tab
+                if selection != tab { selection = tab }
             }
     }
 }
@@ -290,24 +298,28 @@ struct IOSMiniPlayerBar: View {
             }
             .buttonStyle(MiniPlayerButtonStyle(player: player))
             .accessibilityLabel(nowPlayingAccessibilityLabel)
-            .accessibilityHint("轻点展开，左滑下一曲，右滑上一曲")
+            .accessibilityHint("轻点或上滑展开，左滑下一曲，右滑上一曲")
 
+            #if os(macOS)
             if !presentation.isInline {
                 PlayerTransportButton(icon: "backward.fill", label: "上一首", size: controlIconSize,
                                       width: controlSize, tint: ink ?? PlayerControlAppearance.barTint, height: controlSize, disabled: player.isFMMode,
                                       action: player.previous)
                     .transition(presentation.drawsBackground ? .identity : .opacity)
             }
+            #endif
 
             PlayerPlayPauseButton(isPlaying: player.isPlaying, isLoading: player.showsPlaybackLoading,
                                   size: controlIconSize, width: controlSize, tint: ink ?? PlayerControlAppearance.barTint,
                                   height: controlSize, action: player.togglePlayPause)
 
+            #if os(macOS)
             if !presentation.isInline {
                 PlayerTransportButton(icon: "forward.fill", label: "下一首", size: controlIconSize,
                                       width: controlSize, tint: ink ?? PlayerControlAppearance.barTint, height: controlSize, action: player.next)
                     .transition(presentation.drawsBackground ? .identity : .opacity)
             }
+            #endif
         }
         .padding(.horizontal, presentation.isInline ? 8 : 12)
         .padding(.vertical, presentation.isInline ? 3 : 6)

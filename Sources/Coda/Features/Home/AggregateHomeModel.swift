@@ -262,6 +262,19 @@ final class AggregateHomeModel: ObservableObject {
     private var observations: [String: AnyCancellable] = [:]
     private var cachedFeatureSlots: [AggregateFeatureSlot]?
     private var libraryObservation: AnyCancellable?
+    private var refreshQueued = false
+
+    // A burst of updates from different accounts needs a single shelf rebuild.
+    private func scheduleRefresh() {
+        guard !refreshQueued else { return }
+        refreshQueued = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.refreshQueued = false
+            self.cachedFeatureSlots = nil
+            self.objectWillChange.send()
+        }
+    }
 
     private init() {
         // A card may borrow its cover from the account's playlists, which arrive after the page.
@@ -269,10 +282,7 @@ final class AggregateHomeModel: ObservableObject {
             .map { $0.mapValues { $0.playlists.lazy.compactMap(\.coverURL).first } }
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                self?.cachedFeatureSlots = nil
-                self?.objectWillChange.send()
-            }
+            .sink { [weak self] _ in self?.scheduleRefresh() }
     }
 
     /// Keeps each platform's loaded page; a changed account starts over.
@@ -293,10 +303,7 @@ final class AggregateHomeModel: ObservableObject {
             observations[home.id] = Publishers.Merge3(home.objectWillChange, home.discovery.objectWillChange,
                                                       home.suggestions.objectWillChange)
                 .throttle(for: .milliseconds(120), scheduler: DispatchQueue.main, latest: true)
-                .sink { [weak self] _ in
-                    self?.cachedFeatureSlots = nil
-                    self?.objectWillChange.send()
-                }
+                .sink { [weak self] _ in self?.scheduleRefresh() }
         }
     }
 

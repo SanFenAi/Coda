@@ -103,14 +103,37 @@ enum MiniPlayerInput {
 /// Apply only to the cover and text. The transport controls, favorite button
 /// and scrubber are siblings, so a drag on them cannot also skip a track.
 struct MiniPlayerButtonStyle: PrimitiveButtonStyle {
-    @Environment(\.isEnabled) private var enabled
     let player: PlayerService
 
     func makeBody(configuration: Configuration) -> some View {
+        MiniPlayerInputSurface(configuration: configuration, player: player)
+    }
+}
+
+private struct MiniPlayerInputSurface: View {
+    let configuration: PrimitiveButtonStyleConfiguration
+    let player: PlayerService
+    @Environment(\.isEnabled) private var enabled
+    @GestureState private var dragging = false
+    #if os(iOS)
+    @Environment(\.miniPlayerLift) private var lift
+    @Environment(\.verticalSizeClass) private var verticalSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #endif
+
+    var body: some View {
         configuration.label
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: MiniPlayerInput.dragDistance, coordinateSpace: .global)
+                    .updating($dragging) { _, active, _ in active = true }
+                    .onChanged { value in
+                        #if os(iOS)
+                        guard enabled, player.hasCurrentTrack, !player.showNowPlaying,
+                              verticalSize != .compact, !reduceMotion else { return }
+                        lift?.update(value)
+                        #endif
+                    }
                     .exclusively(before: TapGesture())
                     .onEnded { result in
                         guard enabled, player.hasCurrentTrack else { return }
@@ -121,7 +144,12 @@ struct MiniPlayerButtonStyle: PrimitiveButtonStyle {
                         case .second:
                             input = .tap
                         }
-                        switch input.action(canGoBack: !player.isFMMode) {
+                        let action = input.action(canGoBack: !player.isFMMode)
+                        #if os(iOS)
+                        if action == .open { lift?.commit() }
+                        else { lift?.cancelTracking() }
+                        #endif
+                        switch action {
                         case .open: configuration.trigger()
                         case .previous: player.previous()
                         case .next: player.next()
@@ -129,6 +157,19 @@ struct MiniPlayerButtonStyle: PrimitiveButtonStyle {
                         }
                     }
             )
+            #if os(iOS)
+            // Cancellation resets GestureState without delivering onEnded.
+            .onChange(of: dragging) { active in
+                if !active { lift?.cancelTracking() }
+            }
+            .onDisappear { lift?.cancelTracking() }
+            .accessibilityAction(named: Text("上一首")) {
+                if enabled && player.hasCurrentTrack && !player.isFMMode { player.previous() }
+            }
+            .accessibilityAction(named: Text("下一首")) {
+                if enabled && player.hasCurrentTrack { player.next() }
+            }
+            #endif
             .accessibilityAddTraits(.isButton)
             .accessibilityAction {
                 if enabled && player.hasCurrentTrack { configuration.trigger() }

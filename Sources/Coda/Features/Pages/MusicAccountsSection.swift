@@ -51,21 +51,35 @@ struct MusicAccountsSection: View {
         if !isReordering || manager.isSwitching { actionsSection }
     }
 
-    /// Cards fill the row's width so their edges line up with the action rows below.
-    private static var cardInsets: EdgeInsets {
+    private static var cardRadius: CGFloat {
         #if os(iOS)
-        EdgeInsets(top: 5, leading: 0, bottom: 5, trailing: 0)
+        22
         #else
-        EdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12)
+        16
+        #endif
+    }
+
+    /// The rounded mask on a grouped Form can cut into the first and last
+    /// cards. Only the outside edges need clearance, even after reordering.
+    private static func cardInsets(first: Bool, last: Bool) -> EdgeInsets {
+        #if os(iOS)
+        if #available(iOS 26, *) {
+            return EdgeInsets(top: first ? 12 : 5, leading: 0, bottom: last ? 12 : 5, trailing: 0)
+        }
+        return EdgeInsets(top: 5, leading: 0, bottom: 5, trailing: 0)
+        #else
+        return EdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12)
         #endif
     }
 
     private var cardsSection: some View {
-        Section {
+        let entries = AccountCardEntry.all
+        return Section {
             // One row per card, so each card has its own menu and reorder grip.
-            ForEach(AccountCardEntry.all) { entry in
+            ForEach(entries) { entry in
                 card(entry)
-                    .listRowInsets(Self.cardInsets)
+                    .listRowInsets(Self.cardInsets(first: entries.first?.id == entry.id,
+                                                   last: entries.last?.id == entry.id))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                     .moveDisabled(!canMoveCards)
@@ -200,7 +214,8 @@ struct MusicAccountsSection: View {
     private func cardButton(_ identity: AccountCardIdentity, isOn: Bool, entry: AccountCardEntry,
                             action: @escaping () -> Void) -> some View {
         Button { if !isReordering { action() } } label: {
-            SwitcherCard(identity: identity, isOn: isOn, isReordering: showsOwnGrip)
+            SwitcherCard(identity: identity, isOn: isOn, isReordering: showsOwnGrip,
+                         cornerRadius: Self.cardRadius, selectedTint: Theme.settingsAccent)
         }
         .buttonStyle(SwitcherCardButtonStyle())
         .opacity(dragging == entry.id ? 0.8 : 1)
@@ -279,6 +294,9 @@ struct MusicAccountsSection: View {
     /// The label spans the row so the whole row, not just its text, is tappable.
     private func actionLabel(_ title: LocalizedStringKey, systemImage: String) -> some View {
         Label(title, systemImage: systemImage)
+            #if os(iOS)
+            .foregroundStyle(Theme.settingsAccent)
+            #endif
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
     }
@@ -507,11 +525,11 @@ struct PlatformLoginPanel: View {
                         PlatformMark(provider: item, size: 22)
                         Text(Self.shortName(item)).font(.caption2.weight(selected ? .semibold : .regular)).lineLimit(1)
                     }
-                    .foregroundStyle(selected ? Theme.accent : .secondary)
+                    .foregroundStyle(selected ? Theme.settingsAccent : .secondary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(selected ? Theme.accent.opacity(0.12) : .clear))
+                        .fill(selected ? Theme.settingsAccent.opacity(0.12) : .clear))
                     .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 .buttonStyle(.plain)
