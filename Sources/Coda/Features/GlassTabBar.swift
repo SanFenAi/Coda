@@ -92,7 +92,9 @@ struct GlassTabBar: View {
     @State private var isDragging = false
 
     private let innerInset: CGFloat = 4
-    private let contentHeight: CGFloat = 56
+    private var contentHeight: CGFloat {
+        insidePhoneDock ? PhoneDockLayout.barHeight - 2 * innerInset : 56
+    }
     private var settle: Animation {
         reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.35, dampingFraction: 0.82)
     }

@@ -17,13 +17,13 @@ struct PhoneTabSelection {
     }
 }
 
-/// The two outer edges and the row's center line stay fixed during a morph.
-/// The same 48-point return button is reachable even on a narrow phone.
+/// The circles stay on the center line as the glass shrinks away from
+/// both screen corners. An editing control yields space to small keyboards.
 struct PhoneDockLayout {
-    static let barHeight: CGFloat = 64
+    static let barHeight: CGFloat = 62
     static let fieldHeight: CGFloat = 48
-    static let gap: CGFloat = 8
 
+    let gap: CGFloat
     let margin: CGFloat
     let leadingWidth: CGFloat
     let trailingWidth: CGFloat
@@ -31,10 +31,13 @@ struct PhoneDockLayout {
     let showsDismiss: Bool
 
     init(width: CGFloat, expanded: Bool, editing: Bool) {
-        margin = min(20, max(12, (width / 22).rounded()))
         height = expanded ? Self.fieldHeight : Self.barHeight
         showsDismiss = expanded && editing
-        let usable = max(0, width - 2 * margin - Self.gap - (showsDismiss ? height + Self.gap : 0))
+        let edge = min(20, max(12, (width / 22).rounded()))
+        let tight = showsDismiss && width < 350
+        gap = expanded && !tight ? 12 : 8
+        margin = edge + (expanded ? (tight ? 4 : 8) : 0)
+        let usable = max(0, width - 2 * margin - gap - (showsDismiss ? height + gap : 0))
         leadingWidth = expanded ? min(usable, height) : max(0, usable - height)
         trailingWidth = max(0, usable - leadingWidth)
     }
@@ -74,7 +77,7 @@ struct PhoneTabDock: View {
             GeometryReader { proxy in
                 let layout = PhoneDockLayout(width: proxy.size.width, expanded: expanded, editing: editing)
                 CompatGlassGroup(spacing: 4) {
-                    HStack(spacing: PhoneDockLayout.gap) {
+                    HStack(spacing: layout.gap) {
                         leadingControl(layout)
                         trailingControl(layout)
                         if layout.showsDismiss {
@@ -164,6 +167,7 @@ struct PhoneTabDock: View {
     private func searchField(width: CGFloat) -> some View {
         HStack(spacing: 8) {
             magnifier(compact: true)
+                .allowsHitTesting(false)
             TextField(width < 255 ? "搜索音乐" : "歌曲、歌手、专辑、歌单", text: $query)
                 .font(.body)
                 .textFieldStyle(.plain)

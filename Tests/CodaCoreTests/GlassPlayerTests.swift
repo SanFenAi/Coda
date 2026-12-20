@@ -64,7 +64,7 @@ struct GlassPlayerTests {
         #expect(tabs.returnTab == .library)
     }
 
-    @Test func dockKeepsTheSameOuterEdgesWhenEnteringAndEditingSearch() {
+    @Test func dockTucksInWhenSearchingAndReservesSpaceForTyping() {
         for width: CGFloat in [320, 375, 390, 402, 430, 440] {
             let normal = PhoneDockLayout(width: width, expanded: false, editing: false)
             let search = PhoneDockLayout(width: width, expanded: true, editing: false)
@@ -78,14 +78,29 @@ struct GlassPlayerTests {
             #expect(editing.trailingWidth >= 168)
             #expect(!stale.showsDismiss)
             #expect(stale.trailingWidth == normal.trailingWidth)
-            #expect(search.trailingWidth == editing.trailingWidth + PhoneDockLayout.gap + editing.height)
+            #expect(search.margin > normal.margin)
+            #expect(search.gap > normal.gap)
+            #expect(search.trailingWidth > editing.trailingWidth)
             for layout in [normal, search, editing, stale] {
-                let buttons = layout.leadingWidth + layout.trailingWidth + PhoneDockLayout.gap
-                let endEditing: CGFloat = layout.showsDismiss ? (layout.height + PhoneDockLayout.gap) : 0
-                #expect(layout.margin == normal.margin)
+                let buttons = layout.leadingWidth + layout.trailingWidth + layout.gap
+                let endEditing: CGFloat = layout.showsDismiss ? (layout.height + layout.gap) : 0
                 #expect(buttons + endEditing + 2 * layout.margin == width)
             }
         }
+    }
+
+    @Test func largePhoneGlassAlignsAcrossTheTwoStates() {
+        let tabs = PhoneDockLayout(width: 440, expanded: false, editing: false)
+        let search = PhoneDockLayout(width: 440, expanded: true, editing: false)
+        #expect(tabs.leadingWidth == 330)
+        #expect(tabs.trailingWidth == 62)
+        #expect(search.margin == 28)
+        #expect(search.leadingWidth == 48)
+        #expect(search.trailingWidth == 324)
+        // Centers of the outer caps move no more than a point.
+        let startCenter = tabs.margin + tabs.height / 2
+        let endCenter = search.margin + search.height / 2
+        #expect(abs(startCenter - endCenter) <= 1)
     }
 
     @Test func tapsOpenAndWeakOrRetractedDragsDoNothing() {
