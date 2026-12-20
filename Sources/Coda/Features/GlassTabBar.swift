@@ -322,7 +322,6 @@ struct IOSMiniPlayerBar: View {
                 )
                 .clipShape(Circle())
                 .overlay(Circle().strokeBorder(.white.opacity(0.27), lineWidth: 0.8))
-                .shadow(color: .black.opacity(0.15), radius: 4, y: 1)
 
             VStack(alignment: .leading, spacing: 1) {
                 PlaybackMarqueeText(player.currentTrack?.name ?? String(localized: "未在播放"))

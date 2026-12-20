@@ -192,6 +192,10 @@ private extension View {
 private struct GeneralSettingsPage: View {
     @EnvironmentObject private var settings: SettingsManager
     @AppStorage(MiniPlayerLyric.preferenceKey) private var showMiniPlayerLyrics = true
+    #if os(iOS)
+    @AppStorage(NowPlayingControlMetrics.volumePreferenceKey)
+    private var showNowPlayingVolume = NowPlayingControlMetrics.mobileVolumeDefault
+    #endif
 
     var body: some View {
         #if os(macOS)
@@ -229,6 +233,7 @@ private struct GeneralSettingsPage: View {
             Section {
                 toggle("动态封面", detail: "竖屏播放与详情页显示大封面，宽屏显示方形封面。iOS 与 iPadOS 26 起也可在锁屏显示。", isOn: $settings.motionCoverEnabled)
                 toggle("播放条显示歌词", detail: "歌名下方显示当前歌词。没有歌词时显示歌手。", isOn: $showMiniPlayerLyrics)
+                toggle("播放页显示音量条", detail: "隐藏后仍可用设备音量键或控制中心调节音量。", isOn: $showNowPlayingVolume)
                 toggle("系统播放信息显示歌词", detail: "锁屏与控制中心显示当前歌词，副标题显示歌名和歌手。没有歌词时显示常规歌曲信息。", isOn: $settings.systemLyricsEnabled)
             } header: {
                 Text("播放信息")

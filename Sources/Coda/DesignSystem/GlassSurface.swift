@@ -317,9 +317,8 @@ private struct PressDeformation: ViewModifier {
 struct FloatingGlassSurface<S: Shape>: ViewModifier {
     let shape: S
     var interactive = false
-    /// The player bar, which the system zoom lifts into the player. On iOS 18 it goes
-    /// without the drawn shadow: the zoom only takes the glass, so the shadow would stay
-    /// behind as an empty capsule, and a source wrapped around both is not found.
+    /// The player bar travels with the system zoom. A separate shadow on a
+    /// backdrop can be rasterized as the full rectangular bounds of that source.
     var isZoomSource = false
     @Environment(\.colorScheme) private var colorScheme
 
@@ -353,7 +352,21 @@ struct FloatingGlassSurface<S: Shape>: ViewModifier {
         let shadow = Color.black.opacity(colorScheme == .dark ? 0.22 : 0.09)
         #if os(iOS)
         if #available(iOS 26.0, *) {
-            if interactive {
+            if isZoomSource {
+                // Confine the interactive glass and its backing to the same
+                // outline at rest and during zoom. Keep a thin edge over white
+                // pages without taking a second shadow from the live backdrop.
+                content
+                    .compatGlass(interactive: interactive, in: shape)
+                    .overlay {
+                        shape.stroke(colorScheme == .dark ? Color.white.opacity(0.26) : Color.black.opacity(0.15),
+                                     lineWidth: 1)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                    .clipShape(shape)
+                    .contentShape(shape)
+            } else if interactive {
                 content.compatGlass(interactive: true, in: shape)
                     .shadow(color: shadow, radius: 12, y: 4)
             } else {

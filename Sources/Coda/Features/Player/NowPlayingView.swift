@@ -44,6 +44,10 @@ struct NowPlayingView: View {
     @EnvironmentObject private var settings: SettingsManager
     #if os(macOS)
     @EnvironmentObject private var artworkStore: NowPlayingArtworkStore
+    private var showNowPlayingVolume: Bool { true }
+    #else
+    @AppStorage(NowPlayingControlMetrics.volumePreferenceKey)
+    private var showNowPlayingVolume = NowPlayingControlMetrics.mobileVolumeDefault
     #endif
     #if os(iOS)
     @Environment(\.dismissNowPlayingAction) private var dismissNowPlayingAction
@@ -64,7 +68,6 @@ struct NowPlayingView: View {
     @State private var portraitPreparedLyricsTrackID: Int?
     @State private var portraitArtworkPageFrame: CGRect = .zero
     @State private var portraitControlsCollapsed = false
-    @State private var portraitControlsHeight: CGFloat = 320
     @State private var portraitControlsActivityGeneration = 0
     @State private var portraitControlsInteractionActive = false
     /// The page kept behind the large artwork. Closing a panel to the artwork
@@ -276,26 +279,9 @@ struct NowPlayingView: View {
 
     // MARK: - Layouts
 
-    /// Slider dimensions shared across devices; the iPhone also uses this spacing rhythm.
-    private struct ControlMetrics {
-        let scale: CGFloat
-        init(width: CGFloat) { scale = min(1.15, max(0.95, width / 356)) }
-        init(scale: CGFloat) { self.scale = scale }
-        var progressHeight: CGFloat { 52 * scale }
-        var progressGap: CGFloat { 24 * scale }
-        var transportHeight: CGFloat { 82 * scale }
-        var transportGap: CGFloat { 36 * scale }
-        var volumeHeight: CGFloat { 32 * scale }
-        var utilityGap: CGFloat { 4 * scale }
-        var utilityHeight: CGFloat { 50 * scale }
-        var trackHeight: CGFloat { 7 * scale }
-        var totalHeight: CGFloat { 280 * scale }
-    }
-
     private func playbackControls<Utility: View>(width: CGFloat, animated: Bool = false,
-                                                 metrics: ControlMetrics? = nil,
+                                                 metrics: NowPlayingControlMetrics,
                                                  @ViewBuilder utility: () -> Utility) -> some View {
-        let metrics = metrics ?? ControlMetrics(width: width)
         return VStack(spacing: 0) {
             controlLayer(animated: animated, offset: 180, showDelay: 0.025, hideDelay: 0.075) {
                 NowPlayingScrubber(showsRemainingTime: true, rowHeight: metrics.progressHeight,
@@ -305,9 +291,11 @@ struct NowPlayingView: View {
             controlLayer(animated: animated, offset: 165, showDelay: 0.05, hideDelay: 0.05) {
                 PlayerTransportControls(width: width, height: metrics.transportHeight)
             }
-            Color.clear.frame(height: metrics.transportGap)
-            controlLayer(animated: animated, offset: 148, showDelay: 0.075, hideDelay: 0.025) {
-                volumeControl(rowHeight: metrics.volumeHeight, trackHeight: metrics.trackHeight)
+            if metrics.showsVolume {
+                Color.clear.frame(height: metrics.transportGap)
+                controlLayer(animated: animated, offset: 148, showDelay: 0.075, hideDelay: 0.025) {
+                    volumeControl(rowHeight: metrics.volumeHeight, trackHeight: metrics.trackHeight)
+                }
             }
             Color.clear.frame(height: metrics.utilityGap)
             controlLayer(animated: animated, offset: 128, showDelay: 0.10, hideDelay: 0) {
@@ -393,9 +381,6 @@ struct NowPlayingView: View {
     /// inactivity while playing. Shared by iPhone portrait and landscape.
     private func portraitControlsAutoHide<Content: View>(_ content: Content, showsArtwork: Bool) -> some View {
         content
-            .onPreferenceChange(PortraitControlsHeightKey.self) { height in
-                if height > 0 { portraitControlsHeight = height }
-            }
             // Rotation swaps the layout subtree; keep the remembered collapse
             // state and only restart the idle timer. Artwork mode always shows them.
             .onAppear {
@@ -434,7 +419,9 @@ struct NowPlayingView: View {
         let width = max(0, min(size.width - inset * 2, 960))
         // The header and panels share the progress bar's width, as on Mac.
         let contentWidth = portraitControlsWidth(availableWidth: width)
+        let metrics = NowPlayingControlMetrics(width: contentWidth, showsVolume: showNowPlayingVolume)
         let showsFullControls = iPadPanel == .lyrics && playlistTrack == nil
+        let portraitControlsHeight = metrics.overlayHeight(fullControls: showsFullControls)
         let showsArtwork = !showsSingleColumnLyrics && showsFullControls
         let lyricsVisible = !showsArtwork && portraitLyricsEntrancePresented
         // Lyrics, comments, queue and playlist are independent pages: the
@@ -495,7 +482,7 @@ struct NowPlayingView: View {
             .allowsHitTesting(!showsArtwork)
             .accessibilityHidden(showsArtwork)
 
-            portraitArtworkContent(width: width)
+            portraitArtworkContent(width: width, metrics: metrics)
                 .offset(y: showsArtwork || reducePlayerMotion ? 0 : -300)
                 .opacity(showsArtwork ? 1 : 0)
                 .allowsHitTesting(showsArtwork)
@@ -506,16 +493,10 @@ struct NowPlayingView: View {
             // One controls tree remains in place for both content presentations.
             Group {
                 if showsFullControls {
-                    portraitPlaybackControls(width: width, allowsArtwork: true)
+                    portraitPlaybackControls(width: width, allowsArtwork: true, metrics: metrics)
                 } else {
                     portraitUtilityBar(allowsArtwork: true)
-                        .frame(width: portraitControlsWidth(availableWidth: width),
-                               height: ControlMetrics(width: portraitControlsWidth(availableWidth: width)).utilityHeight)
-                }
-            }
-            .background {
-                GeometryReader { controls in
-                    Color.clear.preference(key: PortraitControlsHeightKey.self, value: controls.size.height)
+                        .frame(width: contentWidth, height: metrics.utilityHeight)
                 }
             }
             .allowsHitTesting(!showsFullControls || !portraitControlsCollapsed)
@@ -523,7 +504,7 @@ struct NowPlayingView: View {
         }
         .frame(width: width)
         .background {
-            portraitArtworkContent(width: width, measuresArtwork: true)
+            portraitArtworkContent(width: width, metrics: metrics, measuresArtwork: true)
                 .hidden()
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
@@ -591,13 +572,11 @@ struct NowPlayingView: View {
 
     /// Artwork occupies the space above metadata and the same playback controls.
     /// Its size follows the available height so small phones keep every control reachable.
-    private func portraitArtworkContent(width: CGFloat, measuresArtwork: Bool = false) -> some View {
+    private func portraitArtworkContent(width: CGFloat, metrics: NowPlayingControlMetrics,
+                                        measuresArtwork: Bool = false) -> some View {
         GeometryReader { available in
             let controlsWidth = portraitControlsWidth(availableWidth: width)
-            let metrics = ControlMetrics(width: controlsWidth)
-            let controlsHeight = metrics.progressHeight + metrics.progressGap
-                + metrics.transportHeight + metrics.transportGap
-                + metrics.volumeHeight + metrics.utilityGap + metrics.utilityHeight
+            let controlsHeight = metrics.totalHeight
             let coverSize = max(0, min(width,
                 available.size.height - controlsHeight - iPadMetadataHeight - 32))
             VStack(spacing: 0) {
@@ -691,7 +670,7 @@ struct NowPlayingView: View {
     }
 
     private func portraitPlaybackControls(width: CGFloat, allowsArtwork: Bool,
-                                          metrics: ControlMetrics? = nil) -> some View {
+                                          metrics: NowPlayingControlMetrics) -> some View {
         let controlsWidth = portraitControlsWidth(availableWidth: width)
         return playbackControls(width: controlsWidth, animated: true, metrics: metrics) {
             portraitUtilityBar(allowsArtwork: allowsArtwork)
@@ -881,7 +860,8 @@ struct NowPlayingView: View {
         // Cover, controls and gaps are solved together so tall viewports
         // scale and center the column instead of leaving a hole above the footer.
         let plan = NowPlayingSplitColumnPlan(size: size, metadataHeight: iPadMetadataHeight,
-                                             allowsHidingVolume: allowsHidingVolume)
+                                             allowsHidingVolume: allowsHidingVolume,
+                                             volumeEnabled: showNowPlayingVolume)
         let layout = plan.geometry
         let footerHeight = plan.footerHeight
         return HStack(spacing: 0) {
@@ -927,7 +907,7 @@ struct NowPlayingView: View {
         let contentHeight = geometry(reserving: 0).contentHeight
         // Landscape height is scarce; size the controls by height so the
         // lyrics keep a usable band while the controls are showing.
-        let metrics = ControlMetrics(scale: min(1, max(0.72, contentHeight * 0.62 / 280)))
+        let metrics = NowPlayingControlMetrics(landscapeHeight: contentHeight, showsVolume: showNowPlayingVolume)
         // The song row shares its center line with the right column's bottom
         // utility bar (device, comments, queue, lyrics), so the playlist and
         // favorite buttons sit level with them. A taller row may reach into
@@ -975,11 +955,12 @@ struct NowPlayingView: View {
         return portraitControlsAutoHide(content, showsArtwork: false)
     }
 
-    private func landscapeLyricsColumn(width: CGFloat, metrics: ControlMetrics) -> some View {
+    private func landscapeLyricsColumn(width: CGFloat, metrics: NowPlayingControlMetrics) -> some View {
         // portraitControlsWidth subtracts 16pt on iPhone; add it back so the
         // controls span the whole column.
         let controlsWidth = width + 16
         let showsFullControls = iPadPanel == .lyrics && playlistTrack == nil
+        let portraitControlsHeight = metrics.overlayHeight(fullControls: showsFullControls)
         return ZStack(alignment: .bottom) {
             playbackContentPanel
                 .environment(\.nowPlayingLyricsInterface, usesPortraitLyricsInterface ? NowPlayingLyricsInterface(
@@ -1011,11 +992,6 @@ struct NowPlayingView: View {
                     portraitUtilityBar(allowsArtwork: false)
                         .frame(width: portraitControlsWidth(availableWidth: controlsWidth),
                                height: metrics.utilityHeight)
-                }
-            }
-            .background {
-                GeometryReader { controls in
-                    Color.clear.preference(key: PortraitControlsHeightKey.self, value: controls.size.height)
                 }
             }
             .allowsHitTesting(!showsFullControls || !portraitControlsCollapsed)
@@ -1209,6 +1185,7 @@ struct NowPlayingView: View {
         }
         .foregroundStyle(.white.opacity(0.6))
         .frame(height: rowHeight)
+        .accessibilityIdentifier("nowPlayingVolumeControl")
     }
 
     private func desktopRegularLayout(size: CGSize) -> some View {
@@ -1218,7 +1195,7 @@ struct NowPlayingView: View {
     private func compactLayout(size: CGSize) -> some View {
         let width = max(0, min(size.width - 64, 420))
         let artworkDim = max(0, min(width, size.height - 420))
-        let metrics = ControlMetrics(width: width)
+        let metrics = NowPlayingControlMetrics(width: width, showsVolume: showNowPlayingVolume)
         let showsContentPanel = showLyricsOnMobile || playlistTrack != nil || iPadPanel != .lyrics
         return VStack(spacing: Theme.Spacing.small) {
             if showsContentPanel {
@@ -1240,7 +1217,9 @@ struct NowPlayingView: View {
                                trackHeight: metrics.trackHeight)
                 .frame(width: width)
             PlayerTransportControls(width: width)
-            volumeControl(rowHeight: metrics.volumeHeight, trackHeight: metrics.trackHeight)
+            if metrics.showsVolume {
+                volumeControl(rowHeight: metrics.volumeHeight, trackHeight: metrics.trackHeight)
+            }
             HStack {
                 CurrentPlaybackDeviceButton(showsName: false)
                 Spacer()
@@ -2108,15 +2087,6 @@ private struct LyricsSourceMenu: View {
         .accessibilityIdentifier("lyricsSourceMenu")
     }
 }
-
-#if os(iOS)
-private struct PortraitControlsHeightKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
-    }
-}
-#endif
 
 enum NowPlayingContentPage: Equatable {
     case lyrics, queue, comments

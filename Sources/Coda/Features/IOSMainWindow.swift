@@ -1624,15 +1624,13 @@ private struct NowPlayingLoginPresenter: ViewModifier {
 extension View {
     @ViewBuilder
     func nowPlayingTransitionSource(in namespace: Namespace.ID?) -> some View {
-        if #available(iOS 26.0, *), let namespace {
-            // Unclipped: a clip applies at rest too and would cut off the bar's shadow,
-            // leaving Liquid Glass without an edge over a white page.
-            matchedTransitionSource(id: NowPlayingTransitionID.surface, in: namespace)
-        } else if #available(iOS 18.0, *), let namespace {
-            // Without its shape the player lands square behind the material.
-            // Every player bar is 52pt tall or has this corner radius.
+        if #available(iOS 18.0, *), let namespace {
+            // Match the phone capsule and the rounded iPad dock on the
+            // transition snapshot as well as on the underlying live glass.
+            let phone = UIDevice.current.userInterfaceIdiom == .phone
+            let radius = phone ? Theme.Layout.FloatingChrome.miniPlayerHeight / 2 : Theme.Layout.iPadChromeCornerRadius
             matchedTransitionSource(id: NowPlayingTransitionID.surface, in: namespace) {
-                $0.clipShape(RoundedRectangle(cornerRadius: Theme.Layout.iPadChromeCornerRadius, style: .continuous))
+                $0.clipShape(RoundedRectangle(cornerRadius: radius, style: phone ? .circular : .continuous))
             }
         } else {
             // Pre-18 the cover zooms out of the mini player by hand (see

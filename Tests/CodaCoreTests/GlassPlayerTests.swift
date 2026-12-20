@@ -3,6 +3,49 @@ import Testing
 @testable import CodaCore
 
 struct GlassPlayerTests {
+    @Test func mobileVolumeIsHiddenWithoutLeavingAGap() {
+        let defaultEnabled = NowPlayingControlMetrics.mobileVolumeDefault
+        #expect(!defaultEnabled)
+        for width: CGFloat in [256, 311, 356, 376, 420, 768, 960] {
+            let hidden = NowPlayingControlMetrics(width: width, showsVolume: defaultEnabled)
+            let shown = NowPlayingControlMetrics(width: width, showsVolume: true)
+            #expect(hidden.transportGap == 0)
+            #expect(hidden.volumeHeight == 0)
+            #expect(hidden.trackHeight == shown.trackHeight)
+            #expect(hidden.progressHeight == shown.progressHeight)
+            #expect(hidden.transportHeight == shown.transportHeight)
+            #expect(abs(hidden.overlayHeight(fullControls: true) - 224 * hidden.scale) < 0.01)
+            #expect(abs(shown.overlayHeight(fullControls: true) - 280 * shown.scale) < 0.01)
+            #expect(hidden.overlayHeight(fullControls: false) == shown.utilityHeight)
+        }
+    }
+
+    @Test func landscapeVolumeDoesNotResizePlaybackButtons() {
+        for height: CGFloat in [279, 334, 361, 399, 420] {
+            let hidden = NowPlayingControlMetrics(landscapeHeight: height, showsVolume: false)
+            let shown = NowPlayingControlMetrics(landscapeHeight: height, showsVolume: true)
+            #expect(hidden.transportHeight == shown.transportHeight)
+            #expect(hidden.utilityHeight == shown.utilityHeight)
+            #expect(hidden.totalHeight < shown.totalHeight)
+            #expect(hidden.totalHeight < height)
+        }
+    }
+
+    @Test func iPadReclaimsVolumeSpaceBeforeSizingTheCover() {
+        for size in [CGSize(width: 1133, height: 700), CGSize(width: 1180, height: 776),
+                     CGSize(width: 1376, height: 988)] {
+            let hidden = NowPlayingSplitColumnPlan(size: size, volumeEnabled: false)
+            let shown = NowPlayingSplitColumnPlan(size: size, volumeEnabled: true)
+            #expect(!hidden.showsVolume)
+            #expect(hidden.volumeHeight == 0)
+            #expect(hidden.transportGap == 0)
+            #expect(abs(hidden.totalHeight - hidden.geometry.contentHeight) < 0.1)
+            #expect(shown.showsVolume)
+            #expect(shown.volumeHeight > 0)
+            #expect(hidden.coverSize >= shown.coverSize)
+        }
+    }
+
     @Test func metadataFollowsTheCurrentLineOnly() {
         func caption(_ index: Int?, instrumental: Bool = false, enabled: Bool = true) -> (String, String) {
             let lyrics = ParsedLyrics(lines: [

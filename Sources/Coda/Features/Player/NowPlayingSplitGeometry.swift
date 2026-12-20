@@ -1,5 +1,44 @@
 import SwiftUI
 
+/// The artwork, lyrics and control stack share these dimensions on the first
+/// frame, even when the user changes volume visibility or turns the phone.
+struct NowPlayingControlMetrics {
+    static let volumePreferenceKey = "settings.showNowPlayingVolume"
+    static let mobileVolumeDefault = false
+
+    let scale: CGFloat
+    let showsVolume: Bool
+
+    init(width: CGFloat, showsVolume: Bool) {
+        scale = min(1.15, max(0.95, width / 356))
+        self.showsVolume = showsVolume
+    }
+
+    init(landscapeHeight: CGFloat, showsVolume: Bool) {
+        // Keep the transport buttons at the same size when the row is hidden.
+        let reference = Self(width: 356, showsVolume: true).totalHeight
+        scale = min(1, max(0.72, landscapeHeight * 0.62 / reference))
+        self.showsVolume = showsVolume
+    }
+
+    var progressHeight: CGFloat { 52 * scale }
+    var progressGap: CGFloat { 24 * scale }
+    var transportHeight: CGFloat { 82 * scale }
+    var transportGap: CGFloat { showsVolume ? 36 * scale : 0 }
+    var volumeHeight: CGFloat { showsVolume ? 32 * scale : 0 }
+    var utilityGap: CGFloat { (showsVolume ? 4 : 16) * scale }
+    var utilityHeight: CGFloat { 50 * scale }
+    var trackHeight: CGFloat { 7 * scale }
+    var totalHeight: CGFloat {
+        progressHeight + progressGap + transportHeight + transportGap
+            + volumeHeight + utilityGap + utilityHeight
+    }
+
+    func overlayHeight(fullControls: Bool) -> CGFloat {
+        fullControls ? totalHeight : utilityHeight
+    }
+}
+
 /// Shared bounds for the iPad and Mac player, measured inside system safe areas.
 struct NowPlayingSplitGeometry: Equatable {
     let size: CGSize
@@ -102,7 +141,7 @@ struct NowPlayingSplitColumnPlan: Equatable {
     ///   - metadataHeight: the metadata row height at scale 1, including Dynamic Type.
     ///   - allowsHidingVolume: true where the system provides another volume control.
     init(size: CGSize, metadataHeight: CGFloat = Self.baseMetadataHeight,
-         allowsHidingVolume: Bool = false) {
+         allowsHidingVolume: Bool = false, volumeEnabled: Bool = true) {
         let base = NowPlayingSplitGeometry(size: size, reservedLeftHeight: 0)
         let content = base.contentHeight
         let half = base.halfWidth
@@ -139,9 +178,9 @@ struct NowPlayingSplitColumnPlan: Equatable {
             return (cover(scale: s, volume: volume), s)
         }
 
-        var showsVolume = true
-        var solved = solve(volume: true)
-        if allowsHidingVolume && solved.cover < Self.volumeHidingCover {
+        var showsVolume = volumeEnabled
+        var solved = solve(volume: showsVolume)
+        if showsVolume && allowsHidingVolume && solved.cover < Self.volumeHidingCover {
             showsVolume = false
             solved = solve(volume: false)
         }
