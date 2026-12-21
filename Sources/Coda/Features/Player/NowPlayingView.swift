@@ -384,6 +384,7 @@ struct NowPlayingView: View {
 
     #if os(iOS)
     /// Convert the safe content rect to the window coordinates of the mini player.
+    @ViewBuilder
     private func vinylPlayer(in geo: GeometryProxy, motion: VinylCoverMotion) -> some View {
         let insets = geo.safeAreaInsets
         let portrait = usesPortraitLayout(size: geo.size)
@@ -393,26 +394,59 @@ struct NowPlayingView: View {
         let ink: Color = backgroundColorScheme == .light ? .black : .white
         let primary = iPadPanel == .lyrics && playlistTrack == nil
         let record = primary && !vinylShowsLyrics
-        return VinylPlayerStage(motion: motion, layout: layout, scheme: backgroundColorScheme,
-                                image: artworkImage, showsRecord: record,
+        let activeLyrics = portrait && vinylShowsLyrics && usesPortraitLyricsInterface
+        let stage = VinylPlayerStage(motion: motion, layout: layout, scheme: backgroundColorScheme,
+                                image: artworkImage, showsRecord: record, usesLyricsViewport: activeLyrics,
                                 close: close, toggle: toggleVinylLyrics) {
             backdrop(size: geo.size)
         } panel: {
             vinylPanel(primary: primary, ink: ink)
+                .environment(\.nowPlayingLyricsInterface, activeLyrics ? NowPlayingLyricsInterface(
+                    isVisible: !portraitControlsCollapsed,
+                    bottomOverlayHeight: layout.footerHeight,
+                    onVisibilityChange: setPortraitControlsVisible,
+                    onInteraction: togglePortraitControlsFromTap
+                ) : nil)
         } footer: {
-            VinylPlayerControls(layout: layout, ink: ink, showsRecord: record,
-                                showsLyrics: primary && vinylShowsLyrics,
-                                showsQueue: showsQueue,
-                                showsComments: showsComments,
-                                onToggle: toggleVinylLyrics, onQueue: toggleQueuePanel,
-                                onComments: toggleCommentsPanel, onCollect: togglePlaylistPanel,
-                                onOpen: openTrackDestination) {
-                volumeControl(rowHeight: 32, trackHeight: 5)
-            }
+            vinylFooter(layout: layout, ink: ink, record: record, activeLyrics: activeLyrics)
         } wide: {
             regularLayout(size: geo.size)
         }
         .position(x: geo.size.width / 2, y: portrait ? size.height / 2 - insets.top : geo.size.height / 2)
+        if portrait {
+            portraitControlsAutoHide(stage, showsArtwork: record)
+                .onChange(of: vinylShowsLyrics) { _ in registerPortraitControlsActivity() }
+        } else {
+            // The landscape layout owns its own activity timer.
+            stage
+        }
+    }
+
+    private func vinylFooter(layout: VinylPlayerGeometry, ink: Color, record: Bool, activeLyrics: Bool) -> some View {
+        let hidden = activeLyrics && portraitControlsCollapsed
+        return VinylPlayerControls(layout: layout, ink: ink, showsRecord: record,
+                                   showsLyrics: !record && iPadPanel == .lyrics && playlistTrack == nil,
+                                   showsQueue: showsQueue, showsComments: showsComments,
+                                   onToggle: toggleVinylLyrics, onQueue: toggleQueuePanel,
+                                   onComments: toggleCommentsPanel, onCollect: togglePlaylistPanel,
+                                   onOpen: openTrackDestination) {
+            volumeControl(rowHeight: 32, trackHeight: 5)
+        }
+        .background {
+            // Do not let a tap between controls reach the masked lyrics.
+            Color.clear.contentShape(Rectangle()).onTapGesture {}
+        }
+        .background {
+            NowPlayingControlsTouchObserver(isEnabled: activeLyrics && !hidden) { active in
+                portraitControlsInteractionActive = active
+            }
+        }
+        .onChange(of: portraitControlsInteractionActive) { _ in registerPortraitControlsActivity() }
+        .allowsHitTesting(!hidden)
+        .accessibilityHidden(hidden)
+        .offset(y: hidden && !reducePlayerMotion ? 48 : 0)
+        .opacity(hidden ? 0 : 1)
+        .animation(portraitInterfaceAnimation(duration: 0.25), value: hidden)
     }
 
     private func vinylPanel(primary: Bool, ink: Color) -> some View {
@@ -1681,7 +1715,11 @@ struct NowPlayingTrackMoreMenu: View {
     @EnvironmentObject private var settings: SettingsManager
     @State private var showsMorePopover = false
     #else
-    @State private var showsSourcePicker = false
+    private enum MorePicker: String, Identifiable {
+        case source, sleep
+        var id: String { rawValue }
+    }
+    @State private var morePicker: MorePicker?
     #endif
 
     var body: some View {
@@ -1690,11 +1728,18 @@ struct NowPlayingTrackMoreMenu: View {
             // A nested system Menu keeps its parent glass behind the submenu.
             // Anchor one independent picker to the persistent ellipsis instead.
             menu
-                .popover(isPresented: $showsSourcePicker) {
-                    LyricsSourceOptions(dismissPicker: { showsSourcePicker = false })
-                        .presentationCompactAdaptation(.popover)
+                .popover(item: $morePicker) { picker in
+                    Group {
+                        switch picker {
+                        case .source:
+                            LyricsSourceOptions(dismissPicker: { morePicker = nil })
+                        case .sleep:
+                            SleepTimerMenu(player: player, presentation: .picker { morePicker = nil })
+                        }
+                    }
+                    .presentationCompactAdaptation(.popover)
                 }
-                .onChange(of: track.id) { _ in showsSourcePicker = false }
+                .onChange(of: track.id) { _ in morePicker = nil }
         } else {
             menu
         }
@@ -1703,12 +1748,23 @@ struct NowPlayingTrackMoreMenu: View {
         #endif
     }
 
+    #if os(iOS)
+    @ViewBuilder
+    private var sleepAction: some View {
+        if #available(iOS 26.0, *) {
+            SleepTimerMenu(player: player, presentation: .action { morePicker = .sleep })
+        } else {
+            SleepTimerMenu(player: player)
+        }
+    }
+    #endif
+
     @ViewBuilder
     private var sourceAction: some View {
         Group {
             #if os(iOS)
             if #available(iOS 26.0, *) {
-                Button { showsSourcePicker = true } label: { sourceLabel }
+                Button { morePicker = .source } label: { sourceLabel }
             } else {
                 Menu { LyricsSourceOptions() } label: { sourceLabel }
             }
@@ -1814,7 +1870,7 @@ struct NowPlayingTrackMoreMenu: View {
         }
         #if os(iOS)
         Divider()
-        SleepTimerMenu(player: player)
+        sleepAction
         #endif
         Divider()
         // The player links artists directly in the subtitle. Vinyl also links the album.
@@ -1857,7 +1913,7 @@ struct NowPlayingTrackMoreMenu: View {
 
         #if os(iOS)
         Divider()
-        SleepTimerMenu(player: player)
+        sleepAction
         #endif
 
         Divider()

@@ -9,7 +9,7 @@ struct DisclosureChevron: View {
     var body: some View {
         Image(systemName: "chevron.right")
             .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(Theme.accent)
+            .foregroundStyle(Theme.settingsAccent)
             .accessibilityHidden(true)
     }
 }

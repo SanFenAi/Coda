@@ -257,7 +257,6 @@ struct IOSMiniPlayerBar: View {
         case inlineAccessory
         case legacyOverlay
         case compactOverlay
-        case transitionReplica
 
         var isInline: Bool { self == .inlineAccessory || self == .compactOverlay }
         var drawsBackground: Bool { self == .legacyOverlay || self == .compactOverlay }
@@ -269,6 +268,8 @@ struct IOSMiniPlayerBar: View {
     var transitionNamespace: Namespace.ID? = nil
     /// Type and control color; nil follows the surrounding color scheme.
     var ink: Color? = nil
+    var travelingArtwork = false
+    private var metrics: MiniPlayerRowMetrics { MiniPlayerRowMetrics(inline: presentation.isInline) }
 
     var body: some View {
         playerBarSurface
@@ -291,7 +292,7 @@ struct IOSMiniPlayerBar: View {
 
     // Cover, type, control sizes and spacing follow MeloX's iOS mini player.
     private var content: some View {
-        HStack(spacing: presentation.isInline ? 8 : 10) {
+        HStack(spacing: metrics.spacing) {
             Button(action: showNowPlaying) {
                 trackSummary
                     .frame(minHeight: presentation.isInline ? 34 : 40)
@@ -321,13 +322,13 @@ struct IOSMiniPlayerBar: View {
             }
             #endif
         }
-        .padding(.horizontal, presentation.isInline ? 8 : 12)
+        .padding(.horizontal, metrics.inset)
         .padding(.vertical, presentation.isInline ? 3 : 6)
         .frame(maxWidth: .infinity)
     }
 
     private var trackSummary: some View {
-        HStack(spacing: presentation.isInline ? 8 : 10) {
+        HStack(spacing: metrics.spacing) {
             CachedAsyncImage(url: player.currentTrack?.album.picUrl?.resizedImageURL(128))
                 .frame(
                     width: artworkSize,
@@ -336,7 +337,7 @@ struct IOSMiniPlayerBar: View {
                 .clipShape(Circle())
                 .overlay(Circle().strokeBorder(.white.opacity(0.27), lineWidth: 0.8))
                 // A single moving label owns the cover during the vinyl transition.
-                .opacity(presentation == .transitionReplica ? 0 : 1)
+                .opacity(travelingArtwork ? 0 : 1)
 
             VStack(alignment: .leading, spacing: 1) {
                 PlaybackMarqueeText(player.currentTrack?.name ?? String(localized: "未在播放"))
@@ -355,9 +356,7 @@ struct IOSMiniPlayerBar: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var artworkSize: CGFloat {
-        presentation.isInline ? 30 : 40
-    }
+    private var artworkSize: CGFloat { metrics.artwork }
 
     /// 36pt hit area with a `.title3`-sized (20pt) symbol.
     private let controlSize: CGFloat = 36

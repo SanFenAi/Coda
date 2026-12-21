@@ -87,6 +87,7 @@ struct GlassLibraryHeader: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(PressableButtonStyle(pressScale: reduceMotion ? 1 : 0.96))
+                    .accessibilityAddTraits(provider == account.provider ? .isSelected : [])
                     .accessibilityLabel(Text(verbatim: provider.name + " " + (entry?.nickname ?? String(localized: "登录"))))
                 }
             }.frame(minWidth: available)
@@ -105,8 +106,6 @@ struct GlassLibraryHeader: View {
         }
         .frame(width: side, height: side)
         .clipShape(Circle())
-        .overlay(Circle().strokeBorder(provider == account.provider ? Theme.libraryAccent : Color.primary.opacity(0.08),
-                                       lineWidth: provider == account.provider ? 2.6 : 0.6))
         .overlay(alignment: .bottomTrailing) {
             PlatformMark(provider: provider, size: 13)
                 .frame(width: 20, height: 20)
@@ -150,7 +149,7 @@ struct ContinueListeningShelf: View {
                         HStack(spacing: 6) {
                             Label("继续播放", systemImage: "play.circle")
                                 .font(.title3.bold())
-                            Image(systemName: "chevron.right").font(.subheadline.bold()).foregroundStyle(Theme.libraryAccent)
+                            DisclosureChevron()
                         }
                     }.buttonStyle(.plain)
                     Spacer()
@@ -158,6 +157,7 @@ struct ContinueListeningShelf: View {
                         HStack(spacing: 12) {
                             Text(verbatim: String(max(1, contexts.count)))
                             Image(systemName: folded ? "chevron.down" : "chevron.up")
+                                .foregroundStyle(Theme.settingsAccent)
                         }
                         .font(.subheadline).foregroundStyle(.secondary)
                         .frame(minWidth: 48, minHeight: 44)

@@ -28,7 +28,11 @@ struct LibraryView: View {
                         showSettings = true
                     } label: {
                         Image(systemName: "gearshape")
+                            .foregroundStyle(Theme.settingsAccent)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
                     }
+                    .tint(Theme.settingsAccent)
                     .accessibilityLabel("设置")
                 }
             }

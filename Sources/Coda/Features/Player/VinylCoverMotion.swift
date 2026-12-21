@@ -22,6 +22,10 @@ final class VinylCoverMotion: NSObject, ObservableObject, UIGestureRecognizerDel
     var artworkBottom: CGFloat?
     private weak var surface: UIView?
     weak var accessoryAnchor: UIView?
+    var accessoryInline = false
+    // nil denotes the older overlay. Freeze the row layout alongside its
+    // window frame until the next lift or dismissal.
+    private(set) var sourceInline: Bool?
     weak var presentationAnchor: UIView?
 
     private var accessoryFrame: CGRect? {
@@ -34,7 +38,11 @@ final class VinylCoverMotion: NSObject, ObservableObject, UIGestureRecognizerDel
     /// If the accessory has just been reparented, its local Y may be only
     /// a few points. Use the hosting window for the entire drag in that case.
     func barFrame(at start: CGPoint? = nil) -> CGRect? {
-        if let accessoryFrame { return accessoryFrame }
+        if let accessoryFrame {
+            sourceInline = accessoryInline
+            return accessoryFrame
+        }
+        sourceInline = nil
         let window = surface?.window ?? presentationAnchor?.window ?? accessoryAnchor?.window
         let hit = start.map { CGRect(origin: $0, size: CGSize(width: 1, height: 1)) }
         let bounds = window?.bounds ?? surface?.bounds ?? .zero

@@ -181,8 +181,7 @@ struct AppleMusicLyricsColumn: View {
                     }
                     #if os(iOS)
                     .background {
-                        // A background receives only unclaimed taps, which
-                        // toggle the controls. Lyric buttons only seek.
+                        // Also accept taps in the gaps between lyric rows.
                         Color.clear
                             .contentShape(Rectangle())
                             .onTapGesture { lyricsInterface?.onInteraction() }
@@ -964,6 +963,7 @@ private struct AppleMusicLyricRow: View, Equatable {
 /// A separate native recognizer per row keeps taps on different lyrics from
 /// combining. The primitive style replaces the button's single-touch action.
 private struct LyricDoubleTapStyle: PrimitiveButtonStyle {
+    @Environment(\.nowPlayingLyricsInterface) private var lyricsInterface
     let isSeekTarget: Bool
     let ink: Color
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -979,9 +979,16 @@ private struct LyricDoubleTapStyle: PrimitiveButtonStyle {
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: isSeekTarget)
             .contentShape(Rectangle())
-            .onTapGesture(count: 2) {
-                if enabled { configuration.trigger() }
-            }
+            .gesture(
+                TapGesture(count: 2).exclusively(before: TapGesture())
+                    .onEnded { tap in
+                        guard enabled else { return }
+                        switch tap {
+                        case .first: configuration.trigger()
+                        case .second: lyricsInterface?.onInteraction()
+                        }
+                    }
+            )
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction {

@@ -9,6 +9,7 @@ struct VinylPlayerStage<Backdrop: View, Panel: View, Footer: View, Wide: View>: 
     let scheme: ColorScheme
     let image: PlatformImage?
     let showsRecord: Bool
+    var usesLyricsViewport = false
     var previewOnly = false
     let close: () -> Void
     let toggle: () -> Void
@@ -72,11 +73,13 @@ struct VinylPlayerStage<Backdrop: View, Panel: View, Footer: View, Wide: View>: 
     private var card: some View {
         let p = reduceMotion ? CGFloat(1) : motion.progress
         let source = layout.source(motion.source)
-        let rect = layout.card(source, progress: p)
+        let inline = motion.sourceInline == true
+        let rect = layout.card(source, progress: p, systemAccessory: motion.sourceInline != nil)
         let radius = min(rect.height / 2, source.height / 2 + (40 - source.height / 2)
             * VinylPlayerGeometry.ramp(p, from: 0, to: 0.15))
             * (1 - VinylPlayerGeometry.ramp(p, from: 0.93, to: 1))
-        let label = layout.label(source, progress: p)
+        let label = layout.label(source, progress: p, inline: inline)
+        let panelFrame = layout.panelFrame(forLyrics: usesLyricsViewport)
         let fullOpacity = Double(VinylPlayerGeometry.ramp(p, from: 0.63, to: 0.98))
         let summaryOpacity = Double(1 - VinylPlayerGeometry.ramp(p, from: 0.30, to: 0.74))
         let top = rect.minY
@@ -101,7 +104,8 @@ struct VinylPlayerStage<Backdrop: View, Panel: View, Footer: View, Wide: View>: 
                 }
                 .allowsHitTesting(false)
             if summaryOpacity > 0 {
-                IOSMiniPlayerBar(presentation: .transitionReplica, ink: ink)
+                IOSMiniPlayerBar(presentation: inline ? .inlineAccessory : .bottomAccessory,
+                                 ink: ink, travelingArtwork: true)
                     .frame(width: source.width, height: source.height)
                     .position(x: source.midX, y: summaryY)
                     .opacity(summaryOpacity)
@@ -109,8 +113,8 @@ struct VinylPlayerStage<Backdrop: View, Panel: View, Footer: View, Wide: View>: 
                     .accessibilityHidden(true)
             }
             panel
-                .frame(width: layout.panel.width, height: layout.panel.height)
-                .position(x: layout.panel.midX, y: layout.panel.midY)
+                .frame(width: panelFrame.width, height: panelFrame.height)
+                .position(x: panelFrame.midX, y: panelFrame.midY)
                 .scaleEffect(showsRecord && !reduceMotion ? 0.94 : 1, anchor: .center)
                 .opacity(showsRecord ? 0 : 1)
                 .animation(reduceMotion ? nil : AppAnimation.groupSwitch, value: showsRecord)
@@ -135,7 +139,9 @@ struct VinylPlayerStage<Backdrop: View, Panel: View, Footer: View, Wide: View>: 
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .position(x: rect.midX, y: rect.midY)
         .frame(width: layout.size.width, height: layout.size.height)
-        .opacity(reduceMotion ? Double(motion.progress) : Double(VinylPlayerGeometry.ramp(dockDistance, from: 0, to: 17)))
+        .opacity(reduceMotion ? Double(motion.progress) : Double(VinylPlayerGeometry.ramp(
+            dockDistance, from: 0, to: MiniPlayerInput.dragDistance
+        )))
         .allowsHitTesting(motion.progress >= 0.995)
         .environment(\.colorScheme, scheme)
         .accessibilityIdentifier("vinylPlayerStage")

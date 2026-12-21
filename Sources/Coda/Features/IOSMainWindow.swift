@@ -1124,7 +1124,7 @@ public struct IOSMainWindow: View {
                 .searchFocused($dockSearchFocused)
                 .tint(Theme.settingsAccent)
                 .modifier(PhonePlayerAccessory(transitionNamespace: nowPlayingTransition,
-                                               landscape: isPhoneLandscape,
+                                               scheme: resolvedColorScheme, landscape: isPhoneLandscape,
                                                editing: showsDockSearch && dockSearchFocused))
                 .background(PhoneTabBarVisibility(hidden: isPhoneLandscape))
                 .onChange(of: showsDockSearch) { active in
@@ -1429,6 +1429,7 @@ public struct IOSMainWindow: View {
 @available(iOS 26.0, *)
 private struct PhonePlayerAccessory: ViewModifier {
     let transitionNamespace: Namespace.ID
+    let scheme: ColorScheme
     let landscape: Bool
     let editing: Bool
     @State private var hasTrack = PlayerChromeState.shared.hasCurrentTrack
@@ -1450,7 +1451,7 @@ private struct PhonePlayerAccessory: ViewModifier {
     }
 
     private var accessory: some View {
-        SystemPlayerBar(transitionNamespace: transitionNamespace)
+        SystemPlayerBar(transitionNamespace: transitionNamespace, scheme: scheme)
     }
 }
 
@@ -1459,14 +1460,18 @@ private struct SystemPlayerBar: View {
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
     @Environment(\.miniPlayerLift) private var lift
     let transitionNamespace: Namespace.ID
+    let scheme: ColorScheme
 
     var body: some View {
         let inline = NowPlayingPresentationMetrics.shouldUseInlineMiniPlayerLayout(
             placementIsInline: placement.map { $0 == .inline }
         )
-        // UIKit supplies the glass, contrast and shadow for this entire row.
-        IOSMiniPlayerBar(presentation: inline ? .inlineAccessory : .bottomAccessory)
-            .background(AccessoryAnchor(motion: lift?.motion))
+        // The glass can briefly report the opposite scheme as the backdrop
+        // changes tabs. Resolve all ink from the window, just like the lift.
+        IOSMiniPlayerBar(presentation: inline ? .inlineAccessory : .bottomAccessory,
+                         ink: scheme == .light ? .black : .white)
+            .environment(\.colorScheme, scheme)
+            .background(AccessoryAnchor(motion: lift?.motion, inline: inline))
             .matchedTransitionSource(id: NowPlayingTransitionID.surface, in: transitionNamespace)
     }
 
@@ -1474,6 +1479,7 @@ private struct SystemPlayerBar: View {
     // can be local to the bar, so read its live window frame when a lift starts.
     private struct AccessoryAnchor: UIViewRepresentable {
         let motion: VinylCoverMotion?
+        let inline: Bool
 
         func makeUIView(context: Context) -> UIView {
             let view = UIView()
@@ -1483,6 +1489,7 @@ private struct SystemPlayerBar: View {
 
         func updateUIView(_ view: UIView, context: Context) {
             motion?.accessoryAnchor = view
+            motion?.accessoryInline = inline
         }
     }
 }

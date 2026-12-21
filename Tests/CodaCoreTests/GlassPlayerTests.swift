@@ -36,6 +36,51 @@ struct GlassPlayerTests {
         #expect(layout.source(CGRect(x: 0, y: 800, width: 950, height: 52)) == layout.source(nil))
     }
 
+    @Test func firstLiftCoversPressedAccessoryAndKeepsItsRowLayout() {
+        let phone = CGSize(width: 440, height: 956)
+        let layout = VinylPlayerGeometry(size: phone, top: 62, bottom: 34, showsVolume: false)
+        let pressed = CGRect(x: 12, y: 815, width: 416, height: 52)
+        for inline in [true, false] {
+            let anchor = inline ? CGRect(x: 24, y: 821, width: 392, height: 40)
+                                : CGRect(x: 20, y: 815, width: 400, height: 52)
+            let start = layout.label(anchor, progress: 0, inline: inline)
+            #expect(start.minX == 32 && start.midY == anchor.midY)
+            #expect(start.width == (inline ? 30 : 40))
+            var previous = layout.card(anchor, progress: 0, systemAccessory: true)
+            #expect(previous == anchor)
+            for distance: CGFloat in [10, 12, 17, 22, 28, 44, 100, 250, anchor.minY] {
+                let progress = VinylPlayerGeometry.liftProgress(
+                    translation: CGSize(width: 0, height: -distance), sourceY: anchor.minY
+                )
+                let card = layout.card(anchor, progress: progress, systemAccessory: true)
+                #expect(card.contains(pressed))
+                #expect(card.contains(previous))
+                #expect(card.contains(layout.label(anchor, progress: progress, inline: inline)))
+                #expect(abs(card.midX - phone.width / 2) < 0.001)
+                #expect(abs(card.minY - (anchor.minY - distance)) < 0.001)
+                previous = card
+            }
+            #expect(previous == CGRect(origin: .zero, size: phone))
+        }
+    }
+
+    @Test func immersiveLyricsUseTheControlAreaWithoutMovingTheOtherPanels() {
+        for height: CGFloat in [568, 667, 812, 956] {
+            for showsVolume in [false, true] {
+                let small = height <= 667
+                let layout = VinylPlayerGeometry(size: CGSize(width: small ? 320 : 390, height: height),
+                                                 top: small ? 20 : 59, bottom: small ? 0 : 34,
+                                                 showsVolume: showsVolume)
+                let lyrics = layout.panelFrame(forLyrics: true)
+                let queue = layout.panelFrame(forLyrics: false)
+                #expect(lyrics.origin == queue.origin && lyrics.width == queue.width)
+                #expect(lyrics.maxY == height - layout.bottom - 4)
+                #expect(lyrics.height - layout.footerHeight == queue.height)
+                #expect(queue.maxY == layout.footerTop)
+            }
+        }
+    }
+
     @Test func vinylUsesWindowCoordinatesAfterSearchOrRotation() {
         let phone = CGSize(width: 440, height: 956)
         let layout = VinylPlayerGeometry(size: phone, top: 62, bottom: 34, showsVolume: false)

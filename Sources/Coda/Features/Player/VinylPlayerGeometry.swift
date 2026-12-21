@@ -1,5 +1,15 @@
 import Foundation
 
+/// Shared by the actual accessory and the traveling copy. UIKit can lay out
+/// a compact row inside a full-width glass capsule during tab changes.
+struct MiniPlayerRowMetrics {
+    let inline: Bool
+
+    var artwork: CGFloat { inline ? 30 : 40 }
+    var inset: CGFloat { inline ? 8 : 12 }
+    var spacing: CGFloat { inline ? 8 : 10 }
+}
+
 /// Dimensions in window points. The disc, label and glass share the same
 /// progress, including a cancelled drag. Text and controls keep their size.
 struct VinylPlayerGeometry {
@@ -21,6 +31,14 @@ struct VinylPlayerGeometry {
     var panel: CGRect {
         CGRect(x: (size.width - width) / 2, y: top + 44, width: width, height: max(1, footerTop - top - 44))
     }
+    /// The lyric scroll view keeps a stable height. Collapse only the mask
+    /// over the controls, so the current lyric never needs to be re-centered.
+    func panelFrame(forLyrics: Bool) -> CGRect {
+        guard forLyrics else { return panel }
+        return CGRect(x: panel.minX, y: panel.minY, width: panel.width,
+                      height: max(1, size.height - bottom - 4 - panel.minY))
+    }
+
     var disc: CGRect {
         let diameter = max(1, min(width - 4, panel.height - 12))
         return CGRect(x: (size.width - diameter) * 0.5, y: panel.midY - diameter / 2,
@@ -49,12 +67,22 @@ struct VinylPlayerGeometry {
         return p * p * (3 - 2 * p)
     }
 
-    func card(_ source: CGRect, progress: CGFloat) -> CGRect {
+    func card(_ source: CGRect, progress: CGFloat, systemAccessory: Bool = false) -> CGRect {
         let p = Self.clamp(progress)
         let wide = Self.ramp(p, from: 0, to: 0.28)
-        return CGRect(x: source.minX * (1 - wide), y: source.minY * (1 - p),
-                      width: source.width + (size.width - source.width) * wide,
-                      height: source.height + (size.height - source.height) * p)
+        // The anchor measures content. The native glass extends outside it
+        // when pressed. Enclose that outline on the first recognized lift,
+        // without moving the thumbnail or pushing the bar out of the layout.
+        let handoff = systemAccessory ? Self.ramp(p * source.minY, from: 0, to: MiniPlayerInput.dragDistance) : 0
+        let margin = Theme.Layout.FloatingChrome.horizontalMargin - 2
+        let left = max(0, min(14, source.minX - margin)) * handoff
+        let right = max(0, min(14, size.width - source.maxX - margin)) * handoff
+        let lower = max(0, Theme.Layout.FloatingChrome.miniPlayerHeight / 2 - source.height / 2) * handoff
+        let x = (source.minX - left) * (1 - wide)
+        let y = source.minY * (1 - p)
+        let maxX = size.width - (size.width - source.maxX - right) * (1 - wide)
+        let maxY = size.height - max(0, size.height - source.maxY - lower) * (1 - p)
+        return CGRect(x: x, y: y, width: maxX - x, height: maxY - y)
     }
 
     // Land the artwork and type on their real positions before the last
@@ -64,14 +92,13 @@ struct VinylPlayerGeometry {
         return p * ramp(p * sourceY, from: 0, to: 38)
     }
 
-    func label(_ source: CGRect, progress: CGFloat) -> CGRect {
-        // The round image begins at the same 12pt inset as the dock. The
-        // record slips out from behind it during the second half of travel.
+    func label(_ source: CGRect, progress: CGFloat, inline: Bool = false) -> CGRect {
+        let metrics = MiniPlayerRowMetrics(inline: inline)
         let p = Self.contentProgress(progress, sourceY: source.minY)
-        let start = min(40, source.height - 4)
+        let start = min(metrics.artwork, source.height - 4)
         let maxLabel = disc.width * Self.labelRatio
         let side = start + (maxLabel - start) * p * (1.78 - 0.78 * p)
-        let x = (source.minX + 12 + start / 2) * (1 - p) + disc.midX * p - side / 2
+        let x = (source.minX + metrics.inset + start / 2) * (1 - p) + disc.midX * p - side / 2
         let centerY = source.midY + (disc.midY - source.midY) * p
         return CGRect(x: x, y: centerY - side / 2, width: side, height: side)
     }
