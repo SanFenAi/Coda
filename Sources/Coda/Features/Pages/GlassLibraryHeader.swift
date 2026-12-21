@@ -139,6 +139,7 @@ struct ContinueListeningShelf: View {
     @Environment(\.openDestination) private var openDestination
     @ObservedObject private var mode = AggregateMode.shared
     @AppStorage("glass.resume.folded") private var folded = false
+    @Environment(\.codaNavigationAccent) private var navigationAccent
 
     var body: some View {
         let contexts = player.recentContexts
@@ -157,7 +158,7 @@ struct ContinueListeningShelf: View {
                         HStack(spacing: 12) {
                             Text(verbatim: String(max(1, contexts.count)))
                             Image(systemName: folded ? "chevron.down" : "chevron.up")
-                                .foregroundStyle(Theme.settingsAccent)
+                                .foregroundStyle(navigationAccent)
                         }
                         .font(.subheadline).foregroundStyle(.secondary)
                         .frame(minWidth: 48, minHeight: 44)

@@ -95,6 +95,19 @@ struct ThemeAccent: Equatable, Sendable {
     var palette = Palette(ThemeAccent.load())
 }
 
+// Propagate navigation tint through the environment, including cached tab
+// roots and toolbar labels that do not observe SettingsManager themselves.
+private enum NavigationAccentKey: EnvironmentKey {
+    static let defaultValue: Color? = nil
+}
+
+extension EnvironmentValues {
+    var codaNavigationAccent: Color {
+        get { self[NavigationAccentKey.self] ?? Theme.settingsAccent }
+        set { self[NavigationAccentKey.self] = newValue }
+    }
+}
+
 /// Design tokens: color, radius, spacing, layout metrics.
 enum Theme {
     static var customAccent: ThemeAccent? {

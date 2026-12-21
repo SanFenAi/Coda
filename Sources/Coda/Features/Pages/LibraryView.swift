@@ -8,6 +8,7 @@ struct LibraryView: View {
     @EnvironmentObject private var account: AccountStore
     @ObservedObject private var aggregate = AggregateMode.shared
     @State private var showSettings = false
+    @Environment(\.codaNavigationAccent) private var navigationAccent
 
     var phoneLayout = PhonePageLayout()
     private var isPhone: Bool { phoneLayout.isEnabled }
@@ -27,12 +28,12 @@ struct LibraryView: View {
                     Button {
                         showSettings = true
                     } label: {
-                        Image(systemName: "gearshape")
-                            .foregroundStyle(Theme.settingsAccent)
-                            .frame(width: 44, height: 44)
+                        Label("设置", systemImage: "gearshape")
+                            .labelStyle(.iconOnly)
+                            .foregroundStyle(navigationAccent)
                             .contentShape(Circle())
                     }
-                    .tint(Theme.settingsAccent)
+                    .tint(navigationAccent)
                     .accessibilityLabel("设置")
                 }
             }

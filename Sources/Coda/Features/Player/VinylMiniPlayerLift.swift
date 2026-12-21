@@ -76,7 +76,7 @@ struct VinylLiftPreview: View {
                 } panel: {
                     EmptyView()
                 } footer: {
-                    VinylPlayerControls(layout: layout, ink: scheme == .light ? .black : .white,
+                    VinylPlayerControls(layout: layout, ink: IOSMiniPlayerBar.fixedInk(for: scheme),
                                         showsRecord: true, showsLyrics: false, showsQueue: false,
                                         showsComments: false, previewOnly: true,
                                         onToggle: {}, onQueue: {}, onComments: {}, onCollect: {}, onOpen: { _ in }) {

@@ -393,6 +393,8 @@ private struct DownloadTaskRow: View {
 struct TrackDownloadActions: View {
     let track: Track
     var showsIcons = false
+    // Popovers can defer presentation until their single surface is gone.
+    var perform: (@escaping () -> Void) -> Void = { $0() }
     @ObservedObject private var downloads = DownloadManager.shared
 
     private var job: DownloadJob? { downloads.jobsByTrackID[track.id] }
@@ -403,20 +405,20 @@ struct TrackDownloadActions: View {
 
     @ViewBuilder private var downloadBody: some View {
         if let job, job.status == .complete {
-            Button(role: .destructive) { Task { await downloads.deleteLocalAudio(trackID: track.id) } } label: {
+            Button(role: .destructive) { perform { Task { await downloads.deleteLocalAudio(trackID: track.id) } } } label: {
                 actionLabel("移除下载", systemImage: "trash")
             }
         } else if let job, [.queued, .resolving, .downloading, .verifying, .waitingNetwork].contains(job.status) {
             if job.status != .verifying {
-                Button { Task { await downloads.pause(job.id) } } label: { actionLabel("暂停下载", systemImage: "pause") }
+                Button { perform { Task { await downloads.pause(job.id) } } } label: { actionLabel("暂停下载", systemImage: "pause") }
             }
-            Button(role: .destructive) { Task { await downloads.cancel(job.id) } } label: {
+            Button(role: .destructive) { perform { Task { await downloads.cancel(job.id) } } } label: {
                 actionLabel("取消下载", systemImage: "xmark")
             }
         } else if let job, job.status.canResume {
-            Button { resume(job) } label: { actionLabel("继续下载", systemImage: "play") }
+            Button { perform { resume(job) } } label: { actionLabel("继续下载", systemImage: "play") }
         } else {
-            Button { MeteredDownloadCenter.shared.chooseSource(for: track) } label: {
+            Button { perform { MeteredDownloadCenter.shared.chooseSource(for: track) } } label: {
                 actionLabel("下载…", systemImage: "arrow.down.circle")
             }
         }

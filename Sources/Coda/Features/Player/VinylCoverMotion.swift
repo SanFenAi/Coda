@@ -26,18 +26,40 @@ final class VinylCoverMotion: NSObject, ObservableObject, UIGestureRecognizerDel
     // nil denotes the older overlay. Freeze the row layout alongside its
     // window frame until the next lift or dismissal.
     private(set) var sourceInline: Bool?
+    private(set) var sourceSurface: CGRect?
     weak var presentationAnchor: UIView?
 
     private var accessoryFrame: CGRect? {
         guard let view = accessoryAnchor, let window = view.window,
               window.bounds.height > window.bounds.width else { return nil }
         let rect = view.convert(view.bounds, to: window)
-        return VinylPlayerGeometry.validBar(rect, in: window.bounds.size) ? rect : nil
+        guard VinylPlayerGeometry.validBar(rect, in: window.bounds.size) else { return nil }
+        // Sample once per gesture, never mutate UIKit-owned views. Use the
+        // visible layer during the touch-down stretch when one is available.
+        let root = window.layer.presentation()
+        var ancestor = view.superview
+        while let parent = ancestor, parent !== window {
+            let frame: CGRect
+            if let root, let layer = parent.layer.presentation() {
+                frame = layer.convert(layer.bounds, to: root)
+            } else {
+                frame = parent.convert(parent.bounds, to: window)
+            }
+            if VinylPlayerGeometry.enclosesAccessory(frame, row: rect, in: window.bounds.size),
+               frame.width > rect.width + 1, frame.height >= 44,
+               frame.width > (sourceSurface?.width ?? 0) {
+                sourceSurface = frame
+            }
+            if frame.height > 104 { break }
+            ancestor = parent.superview
+        }
+        return rect
     }
 
     /// If the accessory has just been reparented, its local Y may be only
     /// a few points. Use the hosting window for the entire drag in that case.
     func barFrame(at start: CGPoint? = nil) -> CGRect? {
+        sourceSurface = nil
         if let accessoryFrame {
             sourceInline = accessoryInline
             return accessoryFrame

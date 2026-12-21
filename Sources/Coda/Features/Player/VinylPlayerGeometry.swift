@@ -67,7 +67,17 @@ struct VinylPlayerGeometry {
         return p * p * (3 - 2 * p)
     }
 
-    func card(_ source: CGRect, progress: CGFloat, systemAccessory: Bool = false) -> CGRect {
+    // Only a local, concentric container can be the accessory surface.
+    // The whole tab bar and the window must never become a launch frame.
+    static func enclosesAccessory(_ frame: CGRect, row: CGRect, in size: CGSize) -> Bool {
+        validBar(frame, in: size) && frame.width < size.width - 2
+            && frame.width >= row.width - 1 && frame.width <= row.width + 40
+            && frame.height >= row.height - 1 && frame.height <= row.height + 24
+            && abs(frame.midX - row.midX) <= 3 && abs(frame.midY - row.midY) <= 4
+    }
+
+    func card(_ source: CGRect, progress: CGFloat, systemAccessory: Bool = false,
+              surface: CGRect? = nil) -> CGRect {
         let p = Self.clamp(progress)
         let wide = Self.ramp(p, from: 0, to: 0.28)
         // The anchor measures content. The native glass extends outside it
@@ -75,11 +85,20 @@ struct VinylPlayerGeometry {
         // without moving the thumbnail or pushing the bar out of the layout.
         let handoff = systemAccessory ? Self.ramp(p * source.minY, from: 0, to: MiniPlayerInput.dragDistance) : 0
         let margin = Theme.Layout.FloatingChrome.horizontalMargin - 2
-        let left = max(0, min(14, source.minX - margin)) * handoff
-        let right = max(0, min(14, size.width - source.maxX - margin)) * handoff
-        let lower = max(0, Theme.Layout.FloatingChrome.miniPlayerHeight / 2 - source.height / 2) * handoff
+        // If UIKit exposes only a content frame, allow for its press effect.
+        // The width and height of the text row stay independent of the glass.
+        let fallback = source.insetBy(
+            dx: -max(0, min(14, min(source.minX, size.width - source.maxX) - margin)),
+            dy: -max(0, (Theme.Layout.FloatingChrome.miniPlayerHeight - source.height) / 2)
+        )
+        let outer = surface.flatMap {
+            Self.enclosesAccessory($0, row: source, in: size) ? $0.union(source) : nil
+        } ?? fallback
+        let left = (source.minX - outer.minX) * handoff
+        let right = (outer.maxX - source.maxX) * handoff
+        let lower = (outer.maxY - source.maxY) * handoff
         let x = (source.minX - left) * (1 - wide)
-        let y = source.minY * (1 - p)
+        let y = min(source.minY * (1 - p), source.minY - (source.minY - outer.minY) * handoff)
         let maxX = size.width - (size.width - source.maxX - right) * (1 - wide)
         let maxY = size.height - max(0, size.height - source.maxY - lower) * (1 - p)
         return CGRect(x: x, y: y, width: maxX - x, height: maxY - y)
@@ -101,6 +120,14 @@ struct VinylPlayerGeometry {
         let x = (source.minX + metrics.inset + start / 2) * (1 - p) + disc.midX * p - side / 2
         let centerY = source.midY + (disc.midY - source.midY) * p
         return CGRect(x: x, y: centerY - side / 2, width: side, height: side)
+    }
+
+    // Keep the leading edge of the text one normal gap from the *moving*
+    // cover. Translating the label separately used to obscure the first
+    // characters and lift the play icon above the cover on a slow drag.
+    static func titleShift(row: CGRect, label: CGRect, inline: Bool) -> CGFloat {
+        let metrics = MiniPlayerRowMetrics(inline: inline)
+        return max(0, label.maxX - row.minX - metrics.inset - metrics.artwork)
     }
 
     /// Track the finger in window points. Finish within reach of the status
@@ -126,6 +153,13 @@ struct VinylPlayerGeometry {
         let t = clamp(time)
         let slope = min(3, max(0, initialSlope))
         return t * t * (3 - 2 * t) + slope * t * (1 - t) * (1 - t)
+    }
+
+    /// A stale idle task may finish as the user enters a picker. Both the
+    /// scheduled task and the final visibility change must check the gate.
+    static func canAutoHide(playing: Bool, hasLyrics: Bool, onRecord: Bool, collapsed: Bool,
+                            touching: Bool, menuOpen: Bool, voiceOver: Bool) -> Bool {
+        playing && hasLyrics && !onRecord && !collapsed && !touching && !menuOpen && !voiceOver
     }
 
     static func acceptsPull(startY: CGFloat, handleBottom: CGFloat, artworkBottom: CGFloat?,

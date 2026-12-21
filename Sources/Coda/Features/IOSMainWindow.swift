@@ -917,6 +917,7 @@ public struct IOSMainWindow: View {
             .environmentObject(toasts)
             .environmentObject(artworkStore)
             .tint(Theme.accent)
+            .environment(\.codaNavigationAccent, Theme.settingsAccent)
             .preferredColorScheme(settings.appearance.colorScheme)
             // `.preferredColorScheme(nil)` does not reliably hand a fixed theme
             // back to the system; set the windows' own style too.
@@ -1385,7 +1386,7 @@ public struct IOSMainWindow: View {
             content()
                 .appDestinations()
         }
-        .tint(Theme.accent)
+        .tint(Theme.settingsAccent)
         // In landscape `landscapeBackButton` stands in for its back button.
         .environment(\.phoneLandscapeChrome, isPhoneLandscape)
     }
@@ -1461,16 +1462,27 @@ private struct SystemPlayerBar: View {
     @Environment(\.miniPlayerLift) private var lift
     let transitionNamespace: Namespace.ID
     let scheme: ColorScheme
+    @State private var knownInline: Bool?
 
     var body: some View {
+        // Reparenting during a tab switch may temporarily erase placement.
+        // Keep the last actual layout until the system provides another.
+        let reported = placement.map { $0 == .inline }
         let inline = NowPlayingPresentationMetrics.shouldUseInlineMiniPlayerLayout(
-            placementIsInline: placement.map { $0 == .inline }
+            placementIsInline: reported ?? knownInline
         )
+        let ink = IOSMiniPlayerBar.fixedInk(for: scheme)
         // The glass can briefly report the opposite scheme as the backdrop
         // changes tabs. Resolve all ink from the window, just like the lift.
         IOSMiniPlayerBar(presentation: inline ? .inlineAccessory : .bottomAccessory,
-                         ink: scheme == .light ? .black : .white)
+                         ink: ink)
+            .foregroundStyle(ink)
+            .tint(ink)
             .environment(\.colorScheme, scheme)
+            .animation(nil, value: scheme)
+            .onChange(of: reported, initial: true) { _, value in
+                if let value, knownInline != value { knownInline = value }
+            }
             .background(AccessoryAnchor(motion: lift?.motion, inline: inline))
             .matchedTransitionSource(id: NowPlayingTransitionID.surface, in: transitionNamespace)
     }

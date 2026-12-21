@@ -11,7 +11,10 @@ struct SleepTimerMenu: View {
     }
     private let presentation: Presentation
 
-    init(player: PlayerService, presentation: Presentation = .menu) {
+    private let back: (() -> Void)?
+
+    init(player: PlayerService, presentation: Presentation = .menu, back: (() -> Void)? = nil) {
+        self.back = back
         _player = ObservedObject(wrappedValue: player)
         _sleepTimer = ObservedObject(wrappedValue: player.sleepTimer)
         self.presentation = presentation
@@ -27,9 +30,7 @@ struct SleepTimerMenu: View {
                 .disabled(unavailable)
         case .picker:
             VStack(alignment: .leading, spacing: 0) {
-                Label("睡眠定时", systemImage: "timer")
-                    .font(.headline)
-                    .padding(.vertical, 14)
+                PlayerOptionHeader(title: "睡眠定时", symbol: "timer", back: back)
                 Divider()
                 ViewThatFits(in: .vertical) {
                     rows.fixedSize(horizontal: false, vertical: true)
@@ -51,18 +52,7 @@ struct SleepTimerMenu: View {
 
     private var rows: some View {
         VStack(alignment: .leading, spacing: 0) { options }
-            .buttonStyle(TimerRowStyle())
-    }
-
-    private struct TimerRowStyle: ButtonStyle {
-        @Environment(\.isEnabled) private var enabled
-        func makeBody(configuration: Configuration) -> some View {
-            configuration.label
-                .foregroundStyle(configuration.role == .destructive ? Color.red : .primary)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
-                .opacity(enabled ? (configuration.isPressed ? 0.55 : 1) : 0.35)
-        }
+            .buttonStyle(PlayerOptionRowStyle())
     }
 
     private func finish() {
@@ -134,5 +124,43 @@ struct SleepTimerMenu: View {
     private var remainingDuration: String {
         guard case .countdown(let deadline) = sleepTimer.state else { return "" }
         return Formatters.duration(max(0, deadline.timeIntervalSinceNow))
+    }
+}
+
+struct PlayerOptionRowStyle: ButtonStyle {
+    var centered = false
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(configuration.role == .destructive ? Color.red : .primary)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: centered ? .center : .leading)
+            .contentShape(Rectangle())
+            .opacity(enabled ? (configuration.isPressed ? 0.55 : 1) : 0.35)
+    }
+}
+
+struct PlayerOptionHeader: View {
+    let title: LocalizedStringKey
+    let symbol: String
+    var back: (() -> Void)?
+
+    var body: some View {
+        if let back {
+            Button(action: back) {
+                HStack(spacing: 10) {
+                    Image(systemName: "chevron.left")
+                        .foregroundStyle(Theme.settingsAccent)
+                    Text(title).font(.headline)
+                }
+                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("返回更多操作")
+        } else {
+            Label(title, systemImage: symbol)
+                .font(.headline)
+                .padding(.vertical, 14)
+        }
     }
 }

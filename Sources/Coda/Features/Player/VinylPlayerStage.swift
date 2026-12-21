@@ -55,7 +55,7 @@ struct VinylPlayerStage<Backdrop: View, Panel: View, Footer: View, Wide: View>: 
         .accessibilityAction(.escape) { close() }
     }
 
-    private var ink: Color { scheme == .light ? .black : .white }
+    private var ink: Color { IOSMiniPlayerBar.fixedInk(for: scheme) }
 
     private func handle(ink: Color) -> some View {
         Button(action: close) {
@@ -74,16 +74,17 @@ struct VinylPlayerStage<Backdrop: View, Panel: View, Footer: View, Wide: View>: 
         let p = reduceMotion ? CGFloat(1) : motion.progress
         let source = layout.source(motion.source)
         let inline = motion.sourceInline == true
-        let rect = layout.card(source, progress: p, systemAccessory: motion.sourceInline != nil)
+        let rect = layout.card(source, progress: p, systemAccessory: motion.sourceInline != nil,
+                               surface: motion.sourceSurface)
         let radius = min(rect.height / 2, source.height / 2 + (40 - source.height / 2)
             * VinylPlayerGeometry.ramp(p, from: 0, to: 0.15))
             * (1 - VinylPlayerGeometry.ramp(p, from: 0.93, to: 1))
         let label = layout.label(source, progress: p, inline: inline)
         let panelFrame = layout.panelFrame(forLyrics: usesLyricsViewport)
         let fullOpacity = Double(VinylPlayerGeometry.ramp(p, from: 0.63, to: 0.98))
-        let summaryOpacity = Double(1 - VinylPlayerGeometry.ramp(p, from: 0.30, to: 0.74))
+        let summaryOpacity = Double(1 - VinylPlayerGeometry.ramp(p, from: 0.13, to: 0.43))
         let top = rect.minY
-        let summaryY = source.midY - source.minY * VinylPlayerGeometry.contentProgress(p, sourceY: source.minY)
+        let titleShift = VinylPlayerGeometry.titleShift(row: source, label: label, inline: inline)
         let dockDistance = p * source.minY
         return ZStack(alignment: .topLeading) {
             backdrop
@@ -105,9 +106,9 @@ struct VinylPlayerStage<Backdrop: View, Panel: View, Footer: View, Wide: View>: 
                 .allowsHitTesting(false)
             if summaryOpacity > 0 {
                 IOSMiniPlayerBar(presentation: inline ? .inlineAccessory : .bottomAccessory,
-                                 ink: ink, travelingArtwork: true)
+                                 ink: ink, travelingArtwork: true, titleShift: titleShift)
                     .frame(width: source.width, height: source.height)
-                    .position(x: source.midX, y: summaryY)
+                    .position(x: source.midX, y: label.midY)
                     .opacity(summaryOpacity)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)

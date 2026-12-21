@@ -10,6 +10,7 @@ struct VinylPlayerControls<Volume: View>: View {
     let showsQueue: Bool
     let showsComments: Bool
     var previewOnly = false
+    var morePresented: Binding<Bool> = .constant(false)
     let onToggle: () -> Void
     let onQueue: () -> Void
     let onComments: () -> Void
@@ -73,7 +74,7 @@ struct VinylPlayerControls<Volume: View>: View {
                     } else {
                         NowPlayingTrackMoreMenu(track: track, tint: ink, compactButtonSize: 32,
                                                 onAddToPlaylist: needsCollect ? onCollect : nil,
-                                                onOpenDestination: onOpen, isVinyl: true)
+                                                onOpenDestination: onOpen, vinylMenu: morePresented)
                     }
                 }
                 .background(Circle().fill(ink.opacity(0.09)).frame(width: 32, height: 32))

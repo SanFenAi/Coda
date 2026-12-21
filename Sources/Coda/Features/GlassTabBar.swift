@@ -252,6 +252,12 @@ struct LegacyTabSurface: ViewModifier {
 /// tab view owns their Liquid Glass surface and adding another material creates
 /// a visibly nested card.
 struct IOSMiniPlayerBar: View {
+    /// Use literal ink throughout the accessory and the two transition
+    /// hosts. Only an app appearance change can swap these components.
+    static func fixedInk(for scheme: ColorScheme) -> Color {
+        Color(.sRGB, white: scheme == .dark ? 1 : 0, opacity: 1)
+    }
+
     enum Presentation {
         case bottomAccessory
         case inlineAccessory
@@ -269,6 +275,7 @@ struct IOSMiniPlayerBar: View {
     /// Type and control color; nil follows the surrounding color scheme.
     var ink: Color? = nil
     var travelingArtwork = false
+    var titleShift: CGFloat = 0
     private var metrics: MiniPlayerRowMetrics { MiniPlayerRowMetrics(inline: presentation.isInline) }
 
     var body: some View {
@@ -296,6 +303,10 @@ struct IOSMiniPlayerBar: View {
             Button(action: showNowPlaying) {
                 trackSummary
                     .frame(minHeight: presentation.isInline ? 34 : 40)
+                    // Use a transform rather than re-typesetting two lines
+                    // of scrolling text on every frame of an interactive lift.
+                    .offset(x: titleShift)
+                    .clipped()
             }
             .buttonStyle(MiniPlayerButtonStyle(player: player))
             .accessibilityLabel(nowPlayingAccessibilityLabel)

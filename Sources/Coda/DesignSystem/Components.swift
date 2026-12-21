@@ -6,10 +6,12 @@ import AppKit
 /// A quiet, consistent affordance for rows and section titles that navigate
 /// forward or reveal more content.
 struct DisclosureChevron: View {
+    @Environment(\.codaNavigationAccent) private var navigationAccent
+
     var body: some View {
         Image(systemName: "chevron.right")
             .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(Theme.settingsAccent)
+            .foregroundStyle(navigationAccent)
             .accessibilityHidden(true)
     }
 }

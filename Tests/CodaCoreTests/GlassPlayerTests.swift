@@ -64,6 +64,62 @@ struct GlassPlayerTests {
         }
     }
 
+    @Test func measuredGlassFollowsTheRowAndRejectsParentsFromOtherLayouts() {
+        let size = CGSize(width: 440, height: 956)
+        let layout = VinylPlayerGeometry(size: size, top: 62, bottom: 34, showsVolume: false)
+        let row = CGRect(x: 24, y: 821, width: 392, height: 40)
+        let glass = CGRect(x: 9, y: 814, width: 422, height: 54)
+        #expect(VinylPlayerGeometry.enclosesAccessory(glass, row: row, in: size))
+        let t = MiniPlayerInput.dragDistance / row.minY
+        let rect = layout.card(row, progress: t, systemAccessory: true, surface: glass)
+        #expect(rect.contains(glass))
+        #expect(rect.minX > 8 && rect.minX <= 9)
+        #expect(layout.card(row, progress: 0, systemAccessory: true, surface: glass) == row)
+        let fallback = layout.card(row, progress: t, systemAccessory: true)
+        for invalid in [CGRect.zero, CGRect(origin: .zero, size: size), glass.offsetBy(dx: 6, dy: 0),
+                        glass.offsetBy(dx: 0, dy: 10), glass.insetBy(dx: 0, dy: -10)] {
+            #expect(!VinylPlayerGeometry.enclosesAccessory(invalid, row: row, in: size))
+            #expect(layout.card(row, progress: t, systemAccessory: true, surface: invalid) == fallback)
+        }
+    }
+
+    @Test func theGrowingLabelNeverCoversTheTitleDuringLiftOrCancellation() {
+        for width: CGFloat in [320, 375, 390, 440] {
+            let height: CGFloat = width == 320 ? 568 : 852
+            let layout = VinylPlayerGeometry(size: CGSize(width: width, height: height),
+                                             top: 44, bottom: 34, showsVolume: false)
+            for inline in [true, false] {
+                let metrics = MiniPlayerRowMetrics(inline: inline)
+                let row = CGRect(x: 22, y: height - 140, width: width - 44, height: inline ? 40 : 52)
+                for step in (0...43).reversed() {
+                    let label = layout.label(row, progress: CGFloat(step) / 100, inline: inline)
+                    let shift = VinylPlayerGeometry.titleShift(row: row, label: label, inline: inline)
+                    let textStart = row.minX + metrics.inset + metrics.artwork + metrics.spacing + shift
+                    #expect(abs(textStart - label.maxX - metrics.spacing) < 0.001)
+                    if step == 0 { #expect(shift == 0) }
+                }
+            }
+        }
+    }
+
+    @Test func immersiveTimerWaitsWhileTheMenuOrControlsAreInUse() {
+        func hide(playing: Bool = true, lyrics: Bool = true, record: Bool = false, collapsed: Bool = false,
+                  touching: Bool = false, menu: Bool = false, voiceOver: Bool = false) -> Bool {
+            VinylPlayerGeometry.canAutoHide(playing: playing, hasLyrics: lyrics, onRecord: record,
+                                            collapsed: collapsed, touching: touching, menuOpen: menu,
+                                            voiceOver: voiceOver)
+        }
+        #expect(hide())
+        #expect(!hide(menu: true))
+        #expect(!hide(touching: true))
+        #expect(!hide(voiceOver: true))
+        #expect(!hide(playing: false))
+        #expect(!hide(record: true))
+        #expect(!hide(lyrics: false))
+        #expect(!hide(collapsed: true))
+        #expect(hide(menu: false))
+    }
+
     @Test func immersiveLyricsUseTheControlAreaWithoutMovingTheOtherPanels() {
         for height: CGFloat in [568, 667, 812, 956] {
             for showsVolume in [false, true] {

@@ -273,7 +273,7 @@ struct SidebarView: View {
             if !reduceMotion { gearTurns += 1 }
         } label: { settingsIcon }
         .buttonStyle(SidebarSettingsButtonStyle())
-        .tint(Theme.accent)
+        .tint(Theme.settingsAccent)
         .accessibilityLabel("设置")
         .accessibilityIdentifier("sidebarSettingsButton")
     }
