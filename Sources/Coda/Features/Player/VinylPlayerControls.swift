@@ -61,9 +61,6 @@ struct VinylPlayerControls<Volume: View>: View {
             .clipped()
             .padding(.trailing, 8)
             if let track = player.currentTrack {
-                let provider = account.provider(for: track)
-                // On some platforms the heart already opens the playlist picker.
-                let needsCollect = provider.supportsFavoriteChanges && provider.supports(.playlistTrackAddition)
                 heart(track)
                 Group {
                     if previewOnly {
@@ -73,7 +70,7 @@ struct VinylPlayerControls<Volume: View>: View {
                             .frame(width: 44, height: 44)
                     } else {
                         NowPlayingTrackMoreMenu(track: track, tint: ink, compactButtonSize: 32,
-                                                onAddToPlaylist: needsCollect ? onCollect : nil,
+                                                onAddToPlaylist: onCollect,
                                                 onOpenDestination: onOpen, vinylMenu: morePresented)
                     }
                 }
@@ -173,9 +170,15 @@ struct VinylMenuItems: View {
     @EnvironmentObject private var player: PlayerService
     @EnvironmentObject private var settings: SettingsManager
 
+    @EnvironmentObject private var account: AccountStore
+
     var body: some View {
-        if let collect {
-            Button(action: collect) { Label("添加到歌单", systemImage: "text.badge.plus") }
+        if let collect, let track = player.currentTrack {
+            // On some platforms the heart already opens the playlist picker.
+            let provider = account.provider(for: track)
+            if provider.supportsFavoriteChanges && provider.supports(.playlistTrackAddition) {
+                Button(action: collect) { Label("添加到歌单", systemImage: "text.badge.plus") }
+            }
         }
         if player.lyrics?.lines.contains(where: { $0.translation?.isEmpty == false }) == true {
             Toggle("歌词翻译", isOn: $settings.showLyricsTranslation)

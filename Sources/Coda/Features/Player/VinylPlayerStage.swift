@@ -57,6 +57,12 @@ struct VinylPlayerStage<Backdrop: View, Panel: View, Footer: View, Wide: View>: 
 
     private var ink: Color { IOSMiniPlayerBar.fixedInk(for: scheme) }
 
+    private var recordReveal: CGFloat { showsRecord ? 1 : motion.lyricsProgress }
+
+    private var pageMotion: Animation {
+        reduceMotion ? .easeOut(duration: 0.14) : .spring(response: 0.30, dampingFraction: 1)
+    }
+
     private func handle(ink: Color) -> some View {
         Button(action: close) {
             Capsule()
@@ -115,10 +121,13 @@ struct VinylPlayerStage<Backdrop: View, Panel: View, Footer: View, Wide: View>: 
             }
             panel
                 .frame(width: panelFrame.width, height: panelFrame.height)
+                // Only transform the finished scroll view; never resize the
+                // lyric viewport or re-center the current line during a swipe.
+                .scaleEffect(reduceMotion ? 1 : 1 - 0.045 * recordReveal)
+                .offset(x: reduceMotion ? 0 : motion.lyricsDirection * min(144, panelFrame.width * 0.4) * recordReveal)
+                .opacity(Double(1 - recordReveal))
+                .animation(pageMotion, value: showsRecord)
                 .position(x: panelFrame.midX, y: panelFrame.midY)
-                .scaleEffect(showsRecord && !reduceMotion ? 0.94 : 1, anchor: .center)
-                .opacity(showsRecord ? 0 : 1)
-                .animation(reduceMotion ? nil : AppAnimation.groupSwitch, value: showsRecord)
                 .opacity(fullOpacity)
                 .allowsHitTesting(!showsRecord)
                 .accessibilityHidden(showsRecord)
@@ -152,24 +161,27 @@ struct VinylPlayerStage<Backdrop: View, Panel: View, Footer: View, Wide: View>: 
         let diameter = layout.disc.width
         let ring = VinylPlayerGeometry.ramp(progress, from: 0.40, to: 0.90)
         let labelScale = label.width / (diameter * VinylPlayerGeometry.labelRatio)
-        let visible = showsRecord || progress < 0.62
+        let dockLabel = 1 - VinylPlayerGeometry.ramp(progress, from: 0.10, to: 0.57)
+        let visibility = max(recordReveal, dockLabel)
+        let entry = (1 - recordReveal) * ring
         return NowPlayingArtworkSwipe(cardWidth: diameter, canGoPrevious: !player.isFMMode,
                                       onOpen: toggle, onPrevious: player.previous, onNext: player.next) {
             ZStack {
                 VinylGrooves()
                     .frame(width: diameter, height: diameter)
                     .scaleEffect(labelScale * (VinylPlayerGeometry.labelRatio + 0.42 * ring))
-                    .opacity(showsRecord ? Double(ring) : 0)
+                    .opacity(Double(recordReveal * ring))
                 VinylLabel(image: image, track: player.currentTrack, progress: progress,
                            turning: !previewOnly && showsRecord && progress >= 0.999 && player.isPlaying && !player.isBuffering)
                     .frame(width: diameter * VinylPlayerGeometry.labelRatio,
                            height: diameter * VinylPlayerGeometry.labelRatio)
                     .scaleEffect(labelScale)
-                    .opacity(showsRecord ? 1 : Double(1 - VinylPlayerGeometry.ramp(progress, from: 0.10, to: 0.57)))
+                    .opacity(Double(visibility))
             }
             .frame(width: diameter, height: diameter)
-            .scaleEffect(visible || reduceMotion ? 1 : 0.92)
-            .animation(reduceMotion ? nil : AppAnimation.groupSwitch, value: showsRecord)
+            .scaleEffect(reduceMotion ? 1 : 1 - 0.11 * entry)
+            .offset(x: reduceMotion ? 0 : -motion.lyricsDirection * diameter * 0.14 * entry)
+            .animation(pageMotion, value: showsRecord)
         }
         .accessibilityLabel("黑胶唱片，显示歌词")
         .accessibilityIdentifier("vinylSwitchToLyrics")

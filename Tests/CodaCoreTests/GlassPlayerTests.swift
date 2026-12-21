@@ -185,6 +185,73 @@ struct GlassPlayerTests {
         }
     }
 
+    @Test func eitherHorizontalDirectionReturnsToTheSameRecord() throws {
+        for side in [CGFloat(-1), CGFloat(1)] {
+            let swipe = try #require(VinylLyricsSwipe(translation: CGPoint(x: 12 * side, y: 2),
+                                                       velocity: .zero, width: 390))
+            #expect(swipe.direction == side)
+            #expect(swipe.commits(CGPoint(x: 110 * side, y: 13), velocity: .zero))
+            #expect(swipe.commits(CGPoint(x: 40 * side, y: 8), velocity: CGPoint(x: 740 * side, y: 40)))
+            #expect(!swipe.commits(CGPoint(x: 20 * side, y: 1), velocity: CGPoint(x: 1400 * side, y: 0)))
+            #expect(!swipe.commits(CGPoint(x: 55 * side, y: 3), velocity: .zero))
+            #expect(!swipe.commits(CGPoint(x: 130 * side, y: 132), velocity: .zero))
+            #expect(!swipe.commits(CGPoint(x: 101 * side, y: 0), velocity: CGPoint(x: -400 * side, y: 0)))
+            #expect(!swipe.commits(CGPoint(x: -135 * side, y: 0), velocity: .zero))
+        }
+    }
+
+    @Test func lyricSwipesLeaveTapsVerticalScrollingAndDiagonalDragsAlone() {
+        for start in [CGPoint.zero, CGPoint(x: 0, y: -18), CGPoint(x: 8, y: 16),
+                      CGPoint(x: -13, y: 10), CGPoint(x: 9, y: -12)] {
+            #expect(VinylLyricsSwipe(translation: start, velocity: .zero, width: 390) == nil)
+        }
+        #expect(VinylLyricsSwipe(translation: .zero, velocity: CGPoint(x: 12, y: 810), width: 390) == nil)
+        #expect(VinylLyricsSwipe(translation: .zero, velocity: CGPoint(x: -540, y: 9), width: 390) != nil)
+    }
+
+    @Test func lyricSwipePreviewTracksReversalsWithoutOvershoot() throws {
+        for width in [CGFloat(280), 360, 430, 744] {
+            let left = try #require(VinylLyricsSwipe(translation: CGPoint(x: -12, y: 1), velocity: .zero, width: width))
+            let right = try #require(VinylLyricsSwipe(translation: CGPoint(x: 12, y: 1), velocity: .zero, width: width))
+            var previous = CGFloat.zero
+            for x in 0...300 {
+                let value = left.progress(CGPoint(x: -CGFloat(x), y: 0))
+                let mirror = right.progress(CGPoint(x: CGFloat(x), y: 0))
+                #expect(value == mirror && value >= previous && value <= 1)
+                #expect(value - previous < 0.011)
+                previous = value
+            }
+            #expect(previous == 1)
+            #expect(left.progress(CGPoint(x: 48, y: 0)) == 0)
+            #expect(right.progress(.zero) == 0)
+        }
+    }
+
+    @Test func onlyVisibleLyricsReceiveHorizontalSwipesAndOptionsClearTheControls() throws {
+        for height in [CGFloat(568), 667, 852, 956] {
+            for volume in [false, true] {
+                let layout = VinylPlayerGeometry(size: CGSize(width: 390, height: height),
+                                                 top: 54, bottom: 34, showsVolume: volume)
+                func area(_ visible: Bool = true, hidden: Bool = false,
+                          menu: Bool = false, voiceOver: Bool = false) -> CGRect? {
+                    layout.lyricsSwipeArea(lyricsVisible: visible, controlsHidden: hidden,
+                                          menuOpen: menu, voiceOver: voiceOver)
+                }
+                let normal = try #require(area())
+                let immersive = try #require(area(hidden: true))
+                let scrubber = CGPoint(x: 195, y: layout.footerTop + 104)
+                #expect(!normal.contains(scrubber) && immersive.contains(scrubber))
+                #expect(!normal.contains(CGPoint(x: 195, y: layout.top + 22)))
+                #expect(area(false) == nil && area(menu: true) == nil && area(voiceOver: true) == nil)
+                #expect(layout.optionsBounds.minY == layout.panel.minY)
+                #expect(layout.optionsBounds.maxY < layout.footerTop + 28)
+                #expect(layout.optionsBounds.maxX == layout.panel.maxX)
+            }
+        }
+        let wide = VinylPlayerGeometry(size: CGSize(width: 844, height: 390), top: 0, bottom: 20, showsVolume: false)
+        #expect(wide.lyricsSwipeArea(lyricsVisible: true, controlsHidden: true, menuOpen: false, voiceOver: false) == nil)
+    }
+
     @Test func vinylPullLeavesTheLyricsScrubberAndSidewaysSwipesAlone() {
         func accepts(_ y: CGFloat, _ xSpeed: CGFloat, _ ySpeed: CGFloat, onDisc: Bool) -> Bool {
             VinylPlayerGeometry.acceptsPull(startY: y, handleBottom: 106, artworkBottom: onDisc ? 640 : nil,

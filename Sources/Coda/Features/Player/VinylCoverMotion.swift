@@ -20,6 +20,17 @@ final class VinylCoverMotion: NSObject, ObservableObject, UIGestureRecognizerDel
     @Published private(set) var progress: CGFloat = 0
     private(set) var source: CGRect?
     var artworkBottom: CGFloat?
+    var optionsPresented = false
+    var lyricsArea: CGRect? {
+        didSet {
+            if lyricsArea == nil, swipe != nil { endLyricsSwipe(commit: false) }
+        }
+    }
+    var onLyricsSwipeEnded: ((Bool) -> Void)?
+    @Published private(set) var lyricsProgress: CGFloat = 0
+    private(set) var lyricsDirection: CGFloat = 1
+    private var swipe: VinylLyricsSwipe?
+    private weak var lyricsPan: UIPanGestureRecognizer?
     private weak var surface: UIView?
     weak var accessoryAnchor: UIView?
     var accessoryInline = false
@@ -124,6 +135,16 @@ final class VinylCoverMotion: NSObject, ObservableObject, UIGestureRecognizerDel
         pan.delegate = self
         surface.addGestureRecognizer(pan)
         recognizer = pan
+
+        // Listen on the stationary player host, not the moving lyric rows.
+        // Reject vertical starts before the recognizer can claim a scroll.
+        let horizontal = UIPanGestureRecognizer(target: self, action: #selector(swipeLyrics(_:)))
+        horizontal.maximumNumberOfTouches = 1
+        horizontal.delaysTouchesBegan = false
+        horizontal.delaysTouchesEnded = false
+        horizontal.delegate = self
+        surface.addGestureRecognizer(horizontal)
+        lyricsPan = horizontal
         surface.alpha = 1
         settle(at: 1, velocityY: releaseSpeed, completion: completion)
         releaseSpeed = 0
@@ -132,6 +153,7 @@ final class VinylCoverMotion: NSObject, ObservableObject, UIGestureRecognizerDel
     func close(completion: @escaping () -> Void) {
         closing = true
         recognizer?.isEnabled = false
+        lyricsPan?.isEnabled = false
         // A pull has already fixed its destination at gesture begin. A
         // programmatic close needs a fresh frame after rotation or search.
         if !closingFromPull { updateSource() }
@@ -144,6 +166,12 @@ final class VinylCoverMotion: NSObject, ObservableObject, UIGestureRecognizerDel
         displayLink = nil
         endAction = nil
         if let recognizer { surface?.removeGestureRecognizer(recognizer) }
+        onLyricsSwipeEnded = nil
+        swipe = nil
+        lyricsArea = nil
+        optionsPresented = false
+        if let lyricsPan { surface?.removeGestureRecognizer(lyricsPan) }
+        if lyricsProgress != 0 { lyricsProgress = 0 }
         surface = nil
         requestDismiss = nil
         artworkBottom = nil
@@ -205,12 +233,56 @@ final class VinylCoverMotion: NSObject, ObservableObject, UIGestureRecognizerDel
     }
 
     func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
-        guard !closing, !closingFromPull, let pan = gesture as? UIPanGestureRecognizer, let surface else { return false }
+        guard !closing, !closingFromPull, !optionsPresented,
+              let pan = gesture as? UIPanGestureRecognizer, let surface else { return false }
+        if pan === lyricsPan {
+            guard let area = lyricsArea, !dragging, progress >= 0.999 else { return false }
+            let delta = pan.translation(in: surface)
+            let point = pan.location(in: surface)
+            let start = CGPoint(x: point.x - delta.x, y: point.y - delta.y)
+            guard area.contains(start) else { return false }
+            swipe = VinylLyricsSwipe(translation: delta, velocity: pan.velocity(in: surface), width: area.width)
+            return swipe != nil
+        }
         let y = pan.location(in: surface).y - pan.translation(in: surface).y
         let portrait = surface.bounds.height >= surface.bounds.width
         return VinylPlayerGeometry.acceptsPull(startY: y, handleBottom: surface.safeAreaInsets.top + 44,
                                                artworkBottom: portrait ? artworkBottom : nil,
                                                velocity: pan.velocity(in: surface))
+    }
+
+    func gestureRecognizer(_ gesture: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        guard gesture === lyricsPan, let scroll = other.view as? UIScrollView else { return false }
+        return other === scroll.panGestureRecognizer
+    }
+
+    @objc private func swipeLyrics(_ pan: UIPanGestureRecognizer) {
+        guard let surface, let swipe else { return }
+        let delta = pan.translation(in: surface)
+        switch pan.state {
+        case .began, .changed:
+            lyricsDirection = swipe.direction
+            let progress = swipe.progress(delta)
+            if progress != lyricsProgress { lyricsProgress = progress }
+        case .ended:
+            let commit = !closing && !optionsPresented && lyricsArea != nil
+                && swipe.commits(delta, velocity: pan.velocity(in: surface))
+            endLyricsSwipe(commit: commit)
+        case .cancelled, .failed:
+            endLyricsSwipe(commit: false)
+        default:
+            break
+        }
+    }
+
+    private func endLyricsSwipe(commit: Bool) {
+        swipe = nil
+        let spring = Animation.spring(response: 0.30, dampingFraction: 1)
+        withAnimation(UIAccessibility.isReduceMotionEnabled ? .easeOut(duration: 0.14) : spring) {
+            lyricsProgress = 0
+            onLyricsSwipeEnded?(commit)
+        }
     }
 
     @objc private func pull(_ pan: UIPanGestureRecognizer) {

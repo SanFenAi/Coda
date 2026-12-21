@@ -39,6 +39,18 @@ struct VinylPlayerGeometry {
                       height: max(1, size.height - bottom - 4 - panel.minY))
     }
 
+    func lyricsSwipeArea(lyricsVisible: Bool, controlsHidden: Bool, menuOpen: Bool, voiceOver: Bool) -> CGRect? {
+        guard isPortrait, lyricsVisible, !menuOpen, !voiceOver else { return nil }
+        return panelFrame(forLyrics: controlsHidden)
+    }
+
+    // Anchor the sheet just above the metadata row. All its pages share
+    // this corner, and long lists scroll before reaching the handle.
+    var optionsBounds: CGRect {
+        let bottomEdge = min(footerTop + 22, size.height - bottom - 8)
+        return CGRect(x: panel.minX, y: panel.minY, width: width, height: max(1, bottomEdge - panel.minY))
+    }
+
     var disc: CGRect {
         let diameter = max(1, min(width - 4, panel.height - 12))
         return CGRect(x: (size.width - diameter) * 0.5, y: panel.midY - diameter / 2,
@@ -170,5 +182,38 @@ struct VinylPlayerGeometry {
     static func shouldClose(distance: CGFloat, speed: CGFloat) -> Bool {
         guard distance >= 14, speed > -450 else { return false }
         return distance >= 110 || distance + max(0, speed) * 0.22 >= 190
+    }
+}
+
+/// Lock the first deliberate movement to a side. Swiping either way from
+/// the lyrics returns to the same record, even in radio mode.
+struct VinylLyricsSwipe {
+    let direction: CGFloat
+    private let distance: CGFloat
+
+    init?(translation: CGPoint, velocity: CGPoint, width: CGFloat) {
+        guard width.isFinite, width > 0, translation.x.isFinite, translation.y.isFinite,
+              velocity.x.isFinite, velocity.y.isFinite else { return nil }
+        // Some recognizers report zero translation on the first event.
+        let delta = max(abs(translation.x), abs(translation.y)) >= 3 ? translation : velocity
+        guard abs(delta.x) > abs(delta.y) * 1.55 else { return nil }
+        direction = delta.x < 0 ? -1 : 1
+        distance = min(112, max(60, width * 0.23))
+    }
+
+    func progress(_ translation: CGPoint) -> CGFloat {
+        // Reserve the last part for settling. Reversing under the finger
+        // rewinds the preview instead of starting a second page transition.
+        let travel = max(0, translation.x * direction - 6)
+        return VinylPlayerGeometry.clamp(travel / (distance * 1.8))
+    }
+
+    func commits(_ translation: CGPoint, velocity: CGPoint) -> Bool {
+        let x = translation.x * direction
+        let speed = velocity.x * direction
+        guard x.isFinite, speed.isFinite, x >= 30, x > abs(translation.y) * 1.35,
+              speed > -240 else { return false }
+        if x >= distance { return true }
+        return speed >= 520 && speed > abs(velocity.y) * 1.35 && x + speed * 0.10 >= distance
     }
 }

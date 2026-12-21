@@ -395,14 +395,18 @@ struct NowPlayingView: View {
         let ink = IOSMiniPlayerBar.fixedInk(for: backgroundColorScheme)
         let primary = iPadPanel == .lyrics && playlistTrack == nil
         let record = primary && !vinylShowsLyrics
-        let activeLyrics = portrait && vinylShowsLyrics && usesPortraitLyricsInterface
+        let lyricViewport = portrait && usesPortraitLyricsInterface
+        let activeLyrics = lyricViewport && vinylShowsLyrics
+        let area = layout.lyricsSwipeArea(lyricsVisible: primary && vinylShowsLyrics,
+                                           controlsHidden: activeLyrics && portraitControlsCollapsed,
+                                           menuOpen: vinylMenuPresented, voiceOver: playerVoiceOverEnabled)
         let stage = VinylPlayerStage(motion: motion, layout: layout, scheme: backgroundColorScheme,
-                                image: artworkImage, showsRecord: record, usesLyricsViewport: activeLyrics,
+                                image: artworkImage, showsRecord: record, usesLyricsViewport: lyricViewport,
                                 close: close, toggle: toggleVinylLyrics) {
             backdrop(size: geo.size)
         } panel: {
             vinylPanel(primary: primary, ink: ink)
-                .environment(\.nowPlayingLyricsInterface, activeLyrics ? NowPlayingLyricsInterface(
+                .environment(\.nowPlayingLyricsInterface, lyricViewport ? NowPlayingLyricsInterface(
                     isVisible: !portraitControlsCollapsed,
                     bottomOverlayHeight: layout.footerHeight,
                     onVisibilityChange: setPortraitControlsVisible,
@@ -413,16 +417,65 @@ struct NowPlayingView: View {
         } wide: {
             regularLayout(size: geo.size)
         }
+        .allowsHitTesting(!vinylMenuPresented)
+        .accessibilityHidden(vinylMenuPresented)
+        .overlay {
+            if #available(iOS 26.0, *), portrait {
+                vinylOptionsLayer(layout: layout)
+            }
+        }
         .position(x: geo.size.width / 2, y: portrait ? size.height / 2 - insets.top : geo.size.height / 2)
         if portrait {
             portraitControlsAutoHide(stage, showsArtwork: record)
+                .onAppear {
+                    motion.lyricsArea = area
+                    motion.onLyricsSwipeEnded = { [visible = $vinylShowsLyrics, idle = $portraitControlsActivityGeneration] commit in
+                        if commit { visible.wrappedValue = false }
+                        else { idle.wrappedValue &+= 1 }
+                    }
+                }
+                .onChange(of: area) { motion.lyricsArea = $0 }
                 .onChange(of: vinylShowsLyrics) { _ in registerPortraitControlsActivity() }
-                .onChange(of: vinylMenuPresented) { _ in registerPortraitControlsActivity() }
-                .onDisappear { vinylMenuPresented = false }
+                .onChange(of: player.currentTrack?.id) { _ in vinylMenuPresented = false }
+                .onChange(of: vinylMenuPresented) { presented in
+                    motion.optionsPresented = presented
+                    registerPortraitControlsActivity()
+                }
+                .onDisappear {
+                    motion.onLyricsSwipeEnded = nil
+                    motion.lyricsArea = nil
+                    motion.optionsPresented = false
+                    vinylMenuPresented = false
+                }
         } else {
             // The landscape layout owns its own activity timer.
             stage
         }
+    }
+
+    @available(iOS 26.0, *)
+    private func vinylOptionsLayer(layout: VinylPlayerGeometry) -> some View {
+        let corner = UnitPoint.bottomTrailing
+        let change = AnyTransition.scale(scale: 0.88, anchor: corner).combined(with: .opacity)
+        return ZStack(alignment: .bottomTrailing) {
+            if vinylMenuPresented, let track = player.currentTrack {
+                Color.black.opacity(0.10)
+                    .contentShape(Rectangle())
+                    .onTapGesture { vinylMenuPresented = false }
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
+                VinylOptionsPanel(track: track, presented: $vinylMenuPresented,
+                                  collect: togglePlaylistPanel, open: openTrackDestination)
+                    .transition(reducePlayerMotion ? .opacity : change)
+                    .frame(width: layout.optionsBounds.width, height: layout.optionsBounds.height, alignment: .bottomTrailing)
+                    .position(x: layout.optionsBounds.midX, y: layout.optionsBounds.midY)
+            }
+        }
+        .frame(width: layout.size.width, height: layout.size.height)
+        .environment(\.colorScheme, backgroundColorScheme)
+        .allowsHitTesting(vinylMenuPresented)
+        .animation(reducePlayerMotion ? .easeOut(duration: 0.14) : .smooth(duration: 0.24),
+                   value: vinylMenuPresented)
     }
 
     private func vinylFooter(layout: VinylPlayerGeometry, ink: Color, record: Bool, activeLyrics: Bool) -> some View {
@@ -876,7 +929,8 @@ struct NowPlayingView: View {
     private func mayAutoHideLyricsControls(onRecord: Bool = false) -> Bool {
         VinylPlayerGeometry.canAutoHide(playing: player.isPlaying, hasLyrics: usesPortraitLyricsInterface,
                                         onRecord: onRecord,
-                                        collapsed: portraitControlsCollapsed, touching: portraitControlsInteractionActive,
+                                        collapsed: portraitControlsCollapsed,
+                                        touching: portraitControlsInteractionActive || (vinylMotion?.lyricsProgress ?? 0) > 0,
                                         menuOpen: vinylMenuPresented, voiceOver: playerVoiceOverEnabled)
     }
 
@@ -1704,6 +1758,118 @@ private struct NowPlayingTrackInfoRow: View {
     }
 }
 
+#if os(iOS)
+/// The system popover resizes its window in a single frame on a page
+/// change. Keep one glass surface on the player instead. Only the inner
+/// rows travel, and its lower trailing corner stays beside the trigger.
+@available(iOS 26.0, *)
+private struct VinylOptionsPanel: View {
+    let track: Track
+    @Binding var presented: Bool
+    let collect: () -> Void
+    let open: (Destination) -> Void
+    @EnvironmentObject private var player: PlayerService
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private enum Page { case actions, source, sleep }
+    @State private var page: Page = .actions
+
+    private func change(_ shift: CGFloat) -> AnyTransition {
+        reduceMotion ? .opacity : .offset(x: shift).combined(with: .opacity)
+    }
+
+    private func navigate(to next: Page) {
+        // The parent's bottom alignment and the glass outline must participate
+        // in the same transaction as the outgoing and incoming rows.
+        withAnimation(reduceMotion ? .easeOut(duration: 0.14) : .smooth(duration: 0.27)) {
+            page = next
+        }
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
+        ZStack(alignment: .bottomTrailing) {
+            switch page {
+            case .actions:
+                ViewThatFits(in: .vertical) {
+                    options.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { options }
+                }
+                .frame(width: 224)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+                .transition(change(-22))
+            case .source:
+                LyricsSourceOptions(dismissPicker: { presented = false }, back: { navigate(to: .actions) })
+                    .transition(change(34))
+            case .sleep:
+                SleepTimerMenu(player: player, presentation: .picker { presented = false },
+                               back: { navigate(to: .actions) })
+                    .transition(change(34))
+            }
+        }
+        .frame(width: 260, alignment: .bottomTrailing)
+        .geometryGroup()
+        .clipShape(shape)
+        .contentShape(shape)
+        .glassEffect(.regular, in: shape)
+        .tint(Theme.settingsAccent)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape) {
+            if page == .actions { presented = false } else { navigate(to: .actions) }
+        }
+    }
+
+    // The overlay isn't a presented controller, so another sheet can
+    // safely open without waiting for a UIKit dismissal callback.
+    private func perform(_ action: @escaping () -> Void) {
+        presented = false
+        action()
+    }
+
+    private var options: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            VinylMenuItems(collect: { perform(collect) })
+            Button { navigate(to: .source) } label: {
+                HStack {
+                    Label(player.lyricsSourceLoading ? "歌词来源（加载中…）" : "歌词来源", systemImage: "quote.bubble")
+                    Spacer()
+                    DisclosureChevron()
+                }
+            }
+            .disabled(player.currentTrack == nil)
+            .accessibilityIdentifier("lyricsSourceMenu")
+            HStack(spacing: 0) {
+                Button("−0.2s") { player.adjustLyricsTiming(by: -2) }
+                    .accessibilityLabel("歌词快了，延后零点二秒")
+                Button("还原") { player.setLyricsTiming(steps: 0) }
+                Button("+0.2s") { player.adjustLyricsTiming(by: 2) }
+                    .accessibilityLabel("歌词慢了，提前零点二秒")
+            }
+            .font(.subheadline.monospacedDigit())
+            .buttonStyle(PlayerOptionRowStyle(centered: true))
+            .disabled(player.lyrics?.isEmpty != false || player.currentTrack?.id != track.id)
+            Divider()
+            SleepTimerMenu(player: player, presentation: .action { navigate(to: .sleep) })
+            Divider()
+            if track.album.id != 0, track.album.name.isEmpty {
+                Button {
+                    perform { open(.album(track.album.id)) }
+                } label: { Label("前往专辑", systemImage: "music.note.list") }
+            }
+            if let url = track.musicShareURL {
+                ShareLink(item: url) { Label("分享", systemImage: "square.and.arrow.up") }
+            }
+            TrackDownloadActions(track: track, showsIcons: true, perform: perform)
+        }
+        .buttonStyle(PlayerOptionRowStyle())
+        .labelStyle(.titleAndIcon)
+        .toggleStyle(.switch)
+        .accessibilityIdentifier("vinylMoreOptions")
+    }
+}
+#endif
+
 struct NowPlayingTrackMoreMenu: View {
     @EnvironmentObject private var player: PlayerService
     let track: Track
@@ -1730,13 +1896,17 @@ struct NowPlayingTrackMoreMenu: View {
         var id: String { rawValue }
     }
     @State private var morePicker: MorePicker?
-    @State private var pendingAction: (() -> Void)?
     #endif
 
     var body: some View {
         #if os(iOS)
         if #available(iOS 26.0, *), let vinylMenu {
-            vinylButton(presented: vinylMenu)
+            Button { vinylMenu.wrappedValue = true } label: {
+                moreButtonLabel.frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.pressable)
+            .accessibilityLabel("更多操作")
+            .accessibilityIdentifier(accessibilityID)
         } else if #available(iOS 26.0, *) {
             // Other layouts use a system menu with independent pickers.
             menu
@@ -1761,109 +1931,6 @@ struct NowPlayingTrackMoreMenu: View {
     }
 
     #if os(iOS)
-    // All three pages share one presentation and one glass surface. Keep
-    // the host mounted on page changes, including the return to the root.
-    @available(iOS 26.0, *)
-    private func vinylButton(presented: Binding<Bool>) -> some View {
-        Button {
-            morePicker = nil
-            presented.wrappedValue = true
-        } label: {
-            moreButtonLabel.frame(width: 44, height: 44).contentShape(Rectangle())
-        }
-        .buttonStyle(.pressable)
-        .accessibilityLabel("更多操作")
-        .accessibilityIdentifier(accessibilityID)
-        .popover(isPresented: presented) {
-            VStack(spacing: 0) {
-                switch morePicker {
-                case .source:
-                    LyricsSourceOptions(dismissPicker: { presented.wrappedValue = false },
-                                        back: { morePicker = nil })
-                case .sleep:
-                    SleepTimerMenu(player: player, presentation: .picker { presented.wrappedValue = false },
-                                   back: { morePicker = nil })
-                case nil:
-                    ViewThatFits(in: .vertical) {
-                        vinylOptions.fixedSize(horizontal: false, vertical: true)
-                        ScrollView { vinylOptions }
-                    }
-                    .frame(width: 224)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 10)
-                }
-            }
-            .presentationCompactAdaptation(.popover)
-            .tint(Theme.settingsAccent)
-            .onDisappear {
-                // Opening a second sheet during dismissal can drop the
-                // download or collection request on iOS 26.
-                let action = pendingAction
-                pendingAction = nil
-                action?()
-            }
-        }
-        .onChange(of: track.id) { _ in
-            pendingAction = nil
-            presented.wrappedValue = false
-        }
-    }
-
-    private func afterOptions(_ action: @escaping () -> Void) {
-        guard let vinylMenu, vinylMenu.wrappedValue else { action(); return }
-        pendingAction = action
-        vinylMenu.wrappedValue = false
-    }
-
-    private var vinylCollect: (() -> Void)? {
-        guard let onAddToPlaylist else { return nil }
-        return { afterOptions(onAddToPlaylist) }
-    }
-
-    @available(iOS 26.0, *)
-    private var vinylOptions: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            VinylMenuItems(collect: vinylCollect)
-            Button { morePicker = .source } label: {
-                HStack {
-                    sourceLabel
-                    Spacer()
-                    DisclosureChevron()
-                }
-            }
-            .disabled(player.currentTrack == nil)
-            .accessibilityIdentifier("lyricsSourceMenu")
-            if showsLyricsAdjustment {
-                HStack(spacing: 0) {
-                    Button("−0.2s") { player.adjustLyricsTiming(by: -2) }
-                        .accessibilityLabel("歌词快了，延后零点二秒")
-                    Button("还原") { player.setLyricsTiming(steps: 0) }
-                    Button("+0.2s") { player.adjustLyricsTiming(by: 2) }
-                        .accessibilityLabel("歌词慢了，提前零点二秒")
-                }
-                .font(.subheadline.monospacedDigit())
-                .buttonStyle(PlayerOptionRowStyle(centered: true))
-                .disabled(player.lyrics?.isEmpty != false || player.currentTrack?.id != track.id)
-            }
-            Divider()
-            sleepAction
-            Divider()
-            if let onOpenDestination, track.album.id != 0, track.album.name.isEmpty {
-                Button {
-                    afterOptions { onOpenDestination(.album(track.album.id)) }
-                } label: { Label("前往专辑", systemImage: "music.note.list") }
-            }
-            if let url = track.musicShareURL {
-                ShareLink(item: url) { Label("分享", systemImage: "square.and.arrow.up") }
-            }
-            TrackDownloadActions(track: track, showsIcons: true, perform: afterOptions)
-        }
-        .buttonStyle(PlayerOptionRowStyle())
-        .labelStyle(.titleAndIcon)
-        .toggleStyle(.switch)
-        .accessibilityIdentifier("vinylMoreOptions")
-    }
-
     @ViewBuilder
     private var sleepAction: some View {
         if #available(iOS 26.0, *) {
